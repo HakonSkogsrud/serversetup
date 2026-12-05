@@ -66,22 +66,53 @@
         create_vm_virtiofs_tag: "{{ virtiofs_tags.nextcloud }}"
 
 - name: Configure Nextcloud VM
+  any_errors_fatal: true
   hosts: nextcloud
   become: true
   vars_files:
     - ../../secrets.yml
   pre_tasks:
-    - name: Read subnet-router Tailscale identity
-      ansible.builtin.command: tailscale status --json
-      delegate_to: subnet-router
-      register: nextcloud_subnet_router_status
-      changed_when: false
+    - name: Prepare dedicated Nextcloud identity
+      tags: [nextcloud_identity]
+      block:
+        - name: Install Tailscale on the Nextcloud VM
+          ansible.builtin.include_role:
+            name: tailscale_installation
+            apply:
+              tags: [nextcloud_identity]
 
-    - name: Derive external Nextcloud hostname
-      ansible.builtin.set_fact:
-        nextcloud_external_hostname: >-
-          {{ ((nextcloud_subnet_router_status.stdout | from_json).Self.DNSName)
-             | regex_replace('\.$', '') }}
+        - name: Check node registration
+          ansible.builtin.command: tailscale status --json
+          register: nextcloud_node_status
+          changed_when: false
+          failed_when: (nextcloud_node_status.stdout | from_json).BackendState not in ['Running', 'NeedsLogin']
+
+        - name: Enroll Nextcloud on first login
+          ansible.builtin.command:
+            argv: [tailscale, up, "--hostname=nextcloud", "--authkey={{ tailscale_auth_key }}"]
+          no_log: true
+          changed_when: true
+          when: (nextcloud_node_status.stdout | from_json).BackendState == 'NeedsLogin'
+
+        - name: Read assigned Nextcloud identity
+          ansible.builtin.command: tailscale status --json
+          register: nextcloud_identity
+          changed_when: false
+          until: (nextcloud_identity.stdout | from_json).Self.DNSName | length > 1
+          retries: 10
+          delay: 2
+
+        - name: Use the VM MagicDNS hostname
+          ansible.builtin.set_fact:
+            nextcloud_external_hostname: "{{ (nextcloud_identity.stdout | from_json).Self.DNSName.rstrip('.') }}"
+
+    - name: Configure private Nextcloud HTTPS endpoint
+      ansible.builtin.include_role:
+        name: tailscale_serve
+      vars:
+        tailscale_serve_https_port: 443
+        tailscale_serve_path: /
+        tailscale_serve_backend_url: http://127.0.0.1:18080
   vars:
     ansible_python_interpreter: /usr/bin/python3.12
     scheduled_reboot_timer_calendar: "Thu *-*-* 00:30:00"
@@ -93,7 +124,7 @@
     - nextcloud
     - alloy
 
-- name: Add Nextcloud route to the existing Caddy proxy
+- name: Retire Nextcloud routes from the shared proxy
   hosts: services
   become: true
   vars_files:

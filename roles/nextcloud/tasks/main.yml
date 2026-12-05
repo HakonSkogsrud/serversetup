@@ -36,6 +36,19 @@
          and nextcloud_config_preexisting.stat.exists
          or nextcloud_restore_marker.stat.exists }}
 
+- name: Detect the legacy proxy configuration on existing deployments
+  ansible.builtin.stat:
+    path: "{{ nextcloud_project_dir }}/Caddyfile"
+  register: nextcloud_private_proxy
+
+- name: Verify a backup before migrating the existing endpoint
+  ansible.builtin.include_tasks: backup.yml
+  when:
+    - nextcloud_postgres_preexisting.stat.exists
+    - nextcloud_config_preexisting.stat.exists
+    - not nextcloud_private_proxy.stat.exists
+    - not nextcloud_restore_required | bool
+
 - name: Install Nextcloud
   ansible.builtin.import_tasks: nextcloud.yml
 
