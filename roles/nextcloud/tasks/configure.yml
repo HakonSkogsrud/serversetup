@@ -19,16 +19,6 @@
   delay: 5
   until: nextcloud_status.status == 200
 
-- name: Verify private proxy routes before retiring the shared endpoint
-  ansible.builtin.uri:
-    url: "http://127.0.0.1:18080{{ item }}"
-    headers:
-      Host: "{{ nextcloud_external_hostname }}"
-    status_code: 200
-  loop:
-    - /nextcloud/status.php
-    - /office/healthcheck
-
 - name: Install pilot Nextcloud apps
   ansible.builtin.command:
     argv:
@@ -112,7 +102,21 @@
   register: nextcloud_eurooffice_health
   retries: 30
   delay: 5
-  until: nextcloud_eurooffice_health.content | trim == 'true'
+  until: nextcloud_eurooffice_health.content | default('') | trim == 'true'
+
+- name: Verify private proxy routes before retiring the shared endpoint
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:18080{{ item }}"
+    headers:
+      Host: "{{ nextcloud_external_hostname }}"
+    status_code: 200
+  register: nextcloud_proxy_response
+  retries: 30
+  delay: 5
+  until: nextcloud_proxy_response.status == 200
+  loop:
+    - /nextcloud/status.php
+    - /office/healthcheck
 
 - name: Wait for Nextcloud through the internal EuroOffice proxy
   ansible.builtin.command:
