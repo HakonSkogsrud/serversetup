@@ -14,3 +14,9 @@
     cmd: docker compose up -d --force-recreate --no-deps nextcloud-internal
     chdir: "{{ nextcloud_project_dir }}"
   changed_when: true
+
+- name: Recreate Nextcloud HTTPS backend
+  ansible.builtin.command:
+    cmd: docker compose up -d --force-recreate --no-deps proxy
+    chdir: "{{ nextcloud_project_dir }}"
+  changed_when: true

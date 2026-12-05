@@ -1,10 +1,7 @@
 # Nextcloud personal pilot runbook
 
 This pilot deploys Nextcloud Files, Calendar, Contacts, Notes, Text, and Nextcloud Office on a
-dedicated VM. Office uses the built-in Collabora CODE server for the pilot, avoiding a separate
-office container and proxy endpoint. Access is
-private through the existing subnet-router, Tailscale Serve, and Caddy. The Nextcloud VM does not
-join the tailnet. PostgreSQL and Redis are disposable VM state; user data,
+dedicated VM. Tailscale Serve terminates HTTPS on the VM. Local Caddy routes requests to Nextcloud and EuroOffice. PostgreSQL and Redis are disposable VM state; user data,
 configuration, custom applications, themes, and logical database dumps live on
 `storage/nextcloud`.
 
@@ -26,14 +23,43 @@ do not exist. Confirm that VMID `4010` and address `10.0.0.83` are free before t
 ansible-playbook playbooks/proxmox_primary/nextcloud.yml
 ```
 
-At the end of the play, obtain the subnet-router HTTPS hostname with:
+Read the shared VM hostname and policy destination:
 
 ```bash
-ssh subnet-router tailscale serve status
+ssh nextcloud tailscale serve status
+ssh nextcloud tailscale ip -4
 ```
 
-Open `https://<subnet-router-hostname>/nextcloud/`. Log in as `nextcloud-admin`, create a separate
+Open `https://<nextcloud-fqdn>/nextcloud/`. Log in as `nextcloud-admin`, create a separate
 non-admin personal account, and use that account for all testing.
+
+## Family access
+
+Before cutover, run and verify the existing backup service. Enable MagicDNS and HTTPS
+certificates in Tailscale. Deploy in place and update desktop, mobile and DAV clients
+to the new URL. The VM uses the existing vaulted Tailscale enrollment key.
+
+Merge the following entries into your tailnet policy. Substitute the recipient's
+actual Tailscale login and the VM and router Tailscale addresses. Review existing
+ACLs and grants for broader allows. Preserve your admin and service permissions.
+
+```json
+{
+  "grants": [
+    {"src": ["WIFE_EMAIL"], "dst": ["VM_IP"], "ip": ["tcp:443"]}
+  ],
+  "tests": [
+    {"src": "WIFE_EMAIL", "accept": ["VM_IP:443"], "deny": ["VM_IP:22", "ROUTER_IP:443"]}
+  ]
+}
+```
+
+Share only the Nextcloud machine using a single-use invite. Create her ordinary
+Nextcloud account. On mobile data, test login, file transfer, DAV sync and saving an
+Office edit. Check SSH and router HTTPS are unreachable. Repeat after reboot.
+If rebuilding the VM, verify its identity, grant destination and share again.
+For rollback, revoke the share, redeploy the prior playbook and proxy configuration
+in place, then restore client URLs. [Tailscale sharing](https://tailscale.com/docs/features/sharing)
 
 ## Pilot acceptance data
 

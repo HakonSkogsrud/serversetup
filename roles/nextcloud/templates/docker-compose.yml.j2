@@ -1,5 +1,13 @@
 ---
 services:
+  proxy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18080:8080"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro,Z
+
   db:
     image: postgres:{{ nextcloud_postgres_version }}
     restart: unless-stopped
@@ -24,7 +32,7 @@ services:
     image: ghcr.io/euro-office/documentserver:{{ nextcloud_eurooffice_version }}
     restart: unless-stopped
     ports:
-      - "{{ vms.nextcloud.ip }}:{{ nextcloud_eurooffice_http_port }}:80"
+      - "127.0.0.1:{{ nextcloud_eurooffice_http_port }}:80"
     environment:
       JWT_ENABLED: "true"
       JWT_SECRET: {{ eurooffice_jwt_secret | to_json }}
@@ -49,7 +57,7 @@ services:
     image: nextcloud:{{ nextcloud_version }}
     restart: unless-stopped
     ports:
-      - "{{ vms.nextcloud.ip }}:{{ nextcloud_http_port }}:80"
+      - "127.0.0.1:{{ nextcloud_http_port }}:80"
     environment: &nextcloud_environment
       POSTGRES_HOST: "db"
       POSTGRES_DB: {{ nextcloud_db_name | to_json }}
@@ -60,7 +68,7 @@ services:
       NEXTCLOUD_ADMIN_PASSWORD: {{ nextcloud_admin_password | to_json }}
       NEXTCLOUD_DATA_DIR: /var/www/html/data
       NEXTCLOUD_TRUSTED_DOMAINS: "nextcloud {{ vms.nextcloud.ip }} {{ nextcloud_external_hostname }}"
-      TRUSTED_PROXIES: {{ vms.services.ip | to_json }}
+      TRUSTED_PROXIES: "proxy"
       OVERWRITEPROTOCOL: "https"
       OVERWRITEHOST: {{ nextcloud_external_hostname | to_json }}
       OVERWRITEWEBROOT: {{ nextcloud_external_path | to_json }}

@@ -12,12 +12,22 @@
 
 - name: Wait for Nextcloud status endpoint
   ansible.builtin.uri:
-    url: "http://{{ vms.nextcloud.ip }}:{{ nextcloud_http_port }}/status.php"
+    url: "http://127.0.0.1:{{ nextcloud_http_port }}/status.php"
     status_code: 200
   register: nextcloud_status
   retries: 30
   delay: 5
   until: nextcloud_status.status == 200
+
+- name: Verify private proxy routes before retiring the shared endpoint
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:18080{{ item }}"
+    headers:
+      Host: "{{ nextcloud_external_hostname }}"
+    status_code: 200
+  loop:
+    - /nextcloud/status.php
+    - /office/healthcheck
 
 - name: Install pilot Nextcloud apps
   ansible.builtin.command:
@@ -96,7 +106,7 @@
 
 - name: Wait for EuroOffice health check
   ansible.builtin.uri:
-    url: "http://{{ vms.nextcloud.ip }}:{{ nextcloud_eurooffice_http_port }}/healthcheck"
+    url: "http://127.0.0.1:{{ nextcloud_eurooffice_http_port }}/healthcheck"
     return_content: true
     status_code: 200
   register: nextcloud_eurooffice_health
@@ -131,13 +141,13 @@
     chdir: "{{ nextcloud_project_dir }}"
   changed_when: false
 
-- name: Permit only the Caddy VM to reach Nextcloud and EuroOffice
+- name: Remove obsolete shared proxy firewall rules
   ansible.posix.firewalld:
     rich_rule: >-
       rule family="ipv4" source address="{{ vms.services.ip }}/32"
       port port="{{ item }}" protocol="tcp" accept
     permanent: true
-    state: enabled
+    state: disabled
     immediate: true
   loop:
     - "{{ nextcloud_http_port }}"

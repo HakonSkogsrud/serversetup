@@ -50,7 +50,7 @@ jobs:
         run: ansible-playbook playbooks/proxmox_primary/services.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}") -e "force_recreate=true"
 
       - name: "[Proxmox Primary] Nextcloud"
-        run: ansible-playbook playbooks/proxmox_primary/nextcloud.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}") -e "force_recreate=true"
+        run: ansible-playbook playbooks/proxmox_primary/nextcloud.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
 
       - name: "[Proxmox Primary] Immich"
         run: ansible-playbook playbooks/proxmox_primary/immich.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}") -e "force_recreate=true"
