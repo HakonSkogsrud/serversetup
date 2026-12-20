@@ -1,4 +1,4 @@
-github_runner_runner_version: "2.337.0"
+github_runner_runner_version: "2.338.2"
 # Used for direct API calls like getting the registration token
 github_runner_api_url: "https://api.github.com/repos/hakonskogsrud/serversetup"
 # Used for the runner's config.sh script
