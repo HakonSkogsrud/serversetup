@@ -9,7 +9,7 @@ services:
       FTLCONF_LOCAL_IPV4: "{{ pihole_docker_ipv4_address }}"
       FTLCONF_dns_upstreams: "{{ pihole_docker_upstream_dns_1 }};{{ pihole_docker_upstream_dns_2 }}"
       FTLCONF_dns_interface: "{{ pihole_docker_interface }}"
-      FTLCONF_dns_listeningMode: "single"
+      FTLCONF_dns_listeningMode: "ALL"
     volumes:
       - ./etc-pihole:/etc/pihole
     restart: unless-stopped

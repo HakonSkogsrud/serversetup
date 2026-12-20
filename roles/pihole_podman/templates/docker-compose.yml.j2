@@ -9,7 +9,7 @@ services:
       FTLCONF_LOCAL_IPV4: "{{ pihole_podman_ipv4_address }}"
       FTLCONF_dns_upstreams: "{{ pihole_podman_upstream_dns_1 }};{{ pihole_podman_upstream_dns_2 }}"
       FTLCONF_dns_interface: "{{ pihole_podman_interface }}"
-      FTLCONF_dns_listeningMode: single
+      FTLCONF_dns_listeningMode: "ALL"
     volumes:
       - ./etc-pihole:/etc/pihole:Z
     restart: unless-stopped
