@@ -11,7 +11,9 @@
     dest: "/usr/local/bin/{{ create_template_vm_script_name }}.sh"
     owner: root
     group: root
-    mode: "0755"
+    mode: "0700"
+    validate: /bin/bash -n %s
+  no_log: true
 
 - name: Deploy systemd service unit
   ansible.builtin.template:

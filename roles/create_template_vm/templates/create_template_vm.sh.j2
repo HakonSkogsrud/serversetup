@@ -6,15 +6,16 @@
 # Logs to systemd journal for Grafana/Loki.
 # This script is managed by Ansible.
 
+set -o pipefail
+
 SCRIPT_NAME="{{ create_template_vm_script_name }}"
 
 # --- Variables ---
 USER="{{ template.user }}"
-VM_PASSWORD="{{ vm_password }}"
+VM_PASSWORD={{ vm_password | quote }}
 GATEWAY="{{ gateway }}"
 STORAGE="{{ create_template_vm_storage }}"
 SEARCH_DOMAIN="{{ create_template_vm_template_search_domain }}"
-ALLOW_DESTRUCTIVE_REPLACE="{{ create_template_vm_allow_destructive_replace | bool | lower }}"
 
 IMAGE_DOWNLOAD_PATH="{{ create_template_vm_image_download_path }}"
 
@@ -22,24 +23,17 @@ IMAGE_DOWNLOAD_PATH="{{ create_template_vm_image_download_path }}"
 
 get_remote_checksum() {
     logger -t "$SCRIPT_NAME" -p user.info "Fetching remote checksum from ${CHECKSUM_URL}"
-    local checksum_content
-    checksum_content=$(curl -sL "$CHECKSUM_URL" 2>/dev/null)
-    if [[ $? -ne 0 ]] || [[ -z "$checksum_content" ]]; then
+    local checksum_content checksum
+    if ! checksum_content=$(curl --fail --silent --show-error --location "$CHECKSUM_URL"); then
         logger -t "$SCRIPT_NAME" -p user.err "Failed to fetch remote checksum"
         return 1
     fi
 
-    # Extract SHA256 checksum for the specific image file
-    # AlmaLinux CHECKSUM format: "SHA256 (filename) = checksum"
-    local checksum
-    checksum=$(echo "$checksum_content" | grep "SHA256 (${IMAGE_FILENAME})" | awk '{print $4}')
-
-    if [[ -z "$checksum" ]]; then
-        # Try alternative format: "checksum  filename"
-        checksum=$(echo "$checksum_content" | grep "${IMAGE_FILENAME}" | awk '{print $1}')
-    fi
-
-    if [[ -z "$checksum" ]]; then
+    checksum=$(awk -v image="$IMAGE_FILENAME" '
+        $1 == "SHA256" && $2 == "(" image ")" && $3 == "=" { print $4 }
+        $2 == image || $2 == "*" image { print $1 }
+    ' <<< "$checksum_content")
+    if [[ ! "$checksum" =~ ^[[:xdigit:]]{64}$ ]]; then
         logger -t "$SCRIPT_NAME" -p user.err "Could not extract checksum for ${IMAGE_FILENAME}"
         return 1
     fi
@@ -57,14 +51,15 @@ get_cached_checksum() {
 
 save_checksum() {
     local checksum="$1"
-    echo "$checksum" > "$CHECKSUM_CACHE_FILE"
+    printf '%s\n' "$checksum" > "${CHECKSUM_CACHE_FILE}.tmp" &&
+        mv -f "${CHECKSUM_CACHE_FILE}.tmp" "$CHECKSUM_CACHE_FILE"
 }
 
 download_image() {
     logger -t "$SCRIPT_NAME" -p user.info "Downloading AlmaLinux Cloud image from ${IMAGE_URL}"
     mkdir -p "$IMAGE_DOWNLOAD_PATH"
 
-    if ! curl -L -o "$IMAGE_FILE" "$IMAGE_URL" 2>&1 | logger -t "$SCRIPT_NAME" -p user.info; then
+    if ! curl --fail --silent --show-error --location -o "$IMAGE_FILE" "$IMAGE_URL"; then
         logger -t "$SCRIPT_NAME" -p user.err "Failed to download AlmaLinux Cloud image"
         return 1
     fi
@@ -118,30 +113,20 @@ create_template_vm() {
     logger -t "$SCRIPT_NAME" -p user.info "Importing disk from ${IMAGE_FILE}"
     if ! qm importdisk "$VMID" "$IMAGE_FILE" "$STORAGE"; then
         logger -t "$SCRIPT_NAME" -p user.err "Failed to import disk for VM ${VMID}"
-        qm destroy "$VMID" --purge 2>/dev/null
         return 1
     fi
 
     # Hardware Settings
     logger -t "$SCRIPT_NAME" -p user.info "Configuring hardware settings"
-    qm set "$VMID" --scsihw virtio-scsi-single
-    qm set "$VMID" --scsi0 "${STORAGE}:vm-${VMID}-disk-0,discard=on,iothread=1,ssd=1,cache=none"
-    qm set "$VMID" --ide2 "${STORAGE}:cloudinit"
-    qm set "$VMID" --boot c --bootdisk scsi0
-    qm set "$VMID" --serial0 socket
-    qm set "$VMID" --cpu host
-    qm set "$VMID" --numa 1
+    qm set "$VMID" --scsihw virtio-scsi-single \
+        --scsi0 "${STORAGE}:vm-${VMID}-disk-0,discard=on,iothread=1,ssd=1,cache=none" \
+        --ide2 "${STORAGE}:cloudinit" --boot order=scsi0 --serial0 socket --cpu host --numa 1 ||
+        return 1
 
-    # Cloud-Init Settings
-    logger -t "$SCRIPT_NAME" -p user.info "Configuring Cloud-Init settings"
-    qm set "$VMID" --ciuser "$USER"
-    qm set "$VMID" --cipassword "$VM_PASSWORD"
-    qm set "$VMID" --sshkeys /root/.ssh/authorized_keys
-    qm set "$VMID" --ipconfig0 ip=dhcp
-
-    # DNS Settings
-    qm set "$VMID" --nameserver "$GATEWAY"
-    qm set "$VMID" --searchdomain "$SEARCH_DOMAIN"
+    # Cloud-Init settings
+    qm set "$VMID" --ciuser "$USER" --cipassword "$VM_PASSWORD" \
+        --sshkeys /root/.ssh/authorized_keys --ipconfig0 ip=dhcp \
+        --nameserver "$GATEWAY" --searchdomain "$SEARCH_DOMAIN" || return 1
 
     # Convert to Template
     logger -t "$SCRIPT_NAME" -p user.info "Converting VM to template"
@@ -154,8 +139,31 @@ create_template_vm() {
     return 0
 }
 
+backup_template() {
+    local backup_dir
+    backup_dir=$(mktemp -d "${IMAGE_DOWNLOAD_PATH}/.template-${VMID}-XXXXXX") || return 1
+    if vzdump "$VMID" --mode stop --compress zstd --dumpdir "$backup_dir"; then
+        local archives=("$backup_dir"/vzdump-qemu-"$VMID"-*.vma.zst)
+        if [[ -s "${archives[0]}" && -z "${archives[1]}" ]] &&
+            zstd -t "${archives[0]}" && mv "${archives[0]}" "$ROLLBACK_ARCHIVE"; then
+            rm -rf -- "$backup_dir"
+            return 0
+        fi
+    fi
+    rm -rf -- "$backup_dir"
+    return 1
+}
+
+restore_template() {
+    logger -t "$SCRIPT_NAME" -p user.warning "Restoring template VM ${VMID} from ${ROLLBACK_ARCHIVE}"
+    rm -f "$CHECKSUM_CACHE_FILE" &&
+        destroy_existing_template &&
+        qmrestore "$ROLLBACK_ARCHIVE" "$VMID" --storage "$STORAGE" &&
+        rm -f "$ROLLBACK_ARCHIVE"
+}
+
 update_template() {
-    local version="$1"
+    local version="$1" ROLLBACK_ARCHIVE config
     VMID="$2"
     IMAGE_NAME="$3"
     IMAGE_URL="$4"
@@ -163,6 +171,20 @@ update_template() {
     CHECKSUM_URL="$6"
     CHECKSUM_CACHE_FILE="$7"
     IMAGE_FILE="${IMAGE_DOWNLOAD_PATH}/${IMAGE_FILENAME}"
+    ROLLBACK_ARCHIVE="${IMAGE_DOWNLOAD_PATH}/.template-${VMID}-rollback.vma.zst"
+
+    if [[ -f "$ROLLBACK_ARCHIVE" ]]; then
+        restore_template || return 1
+    fi
+
+    if qm status "$VMID" &>/dev/null; then
+        config=$(qm config "$VMID") || return 1
+        if ! grep -Fxq 'template: 1' <<< "$config" ||
+            ! grep -Fxq "name: $IMAGE_NAME" <<< "$config"; then
+            logger -t "$SCRIPT_NAME" -p user.err "VM ${VMID} is not the expected template"
+            return 1
+        fi
+    fi
 
     logger -t "$SCRIPT_NAME" -p user.info "Checking AlmaLinux ${version} template VM ${VMID}"
 
@@ -180,25 +202,36 @@ update_template() {
         return 0
     fi
 
-    if qm status "$VMID" &>/dev/null && [[ "$ALLOW_DESTRUCTIVE_REPLACE" != "true" ]]; then
-        logger -t "$SCRIPT_NAME" -p user.err \
-            "AlmaLinux ${version} changed, but preserving existing template VM ${VMID}; controlled replacement required"
-        return 1
-    fi
-
     logger -t "$SCRIPT_NAME" -p user.info "AlmaLinux ${version} checksum changed - updating template"
     download_image || return 1
     if ! verify_download "$remote_checksum"; then
         rm -f "$IMAGE_FILE"
         return 1
     fi
-    destroy_existing_template || return 1
-    create_template_vm || return 1
-    save_checksum "$remote_checksum"
+    if [[ -n "$config" ]]; then
+        backup_template || return 1
+        if ! destroy_existing_template; then
+            rm -f "$ROLLBACK_ARCHIVE"
+            return 1
+        fi
+    fi
+    if ! create_template_vm || ! save_checksum "$remote_checksum"; then
+        if [[ -f "$ROLLBACK_ARCHIVE" ]]; then
+            restore_template
+        else
+            destroy_existing_template
+        fi
+        return 1
+    fi
+    rm -f "$ROLLBACK_ARCHIVE" || return 1
     logger -t "$SCRIPT_NAME" -p user.info "AlmaLinux ${version} template update completed"
 }
 
 # --- Main Script ---
+
+umask 077
+exec 9>/run/lock/create-template-vm.lock
+flock -n 9 || exit 1
 
 logger -t "$SCRIPT_NAME" -p user.info "Starting AlmaLinux Cloud template updates"
 
@@ -217,7 +250,7 @@ logger -t "$SCRIPT_NAME" -p user.info "All AlmaLinux Cloud template updates comp
 
 # Push to UptimeKuma
 HTTP_STATUS=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ create_template_vm_uptimekuma_push_url }}")
-if [ "$HTTP_STATUS" -eq 200 ]; then
+if [[ "$HTTP_STATUS" == 200 ]]; then
     logger -t "$SCRIPT_NAME" -p user.info "UptimeKuma push successful"
 else
     logger -t "$SCRIPT_NAME" -p user.warning "UptimeKuma push failed (HTTP $HTTP_STATUS)"

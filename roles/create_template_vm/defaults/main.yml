@@ -19,9 +19,3 @@ create_template_vm_templates:
 create_template_vm_image_download_path: "/var/lib/vz/template/cache"
 
 create_template_vm_script_name: "create_template_vm"
-
-# Preserve the last working template when a new upstream image appears. Set
-# this explicitly only for a controlled replacement until atomic swaps exist.
-create_template_vm_allow_destructive_replace: false
-
-create_template_vm_uptimekuma_push_url: "http://10.0.0.44:3001/api/push/NXqJQyHSMTHrQKWCxE6297xZIrLNkt5h?status=up&msg=OK&ping="
