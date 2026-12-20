@@ -4,12 +4,39 @@
 # Logs to systemd journal for Grafana/Loki.
 # This script is managed by Ansible.
 
-set -o pipefail
+set -eo pipefail
 
 SCRIPT_NAME="{{ immich_backup_script_name }}"
 BACKUP_DEST_DIR="/mnt/storage/smb/immich_backup"
 POSTGRES_CONTAINER="immich_postgres"
 PROJECT_DIR="{{ immich_project_dir }}"
+
+PUSH_URL="{{ immich_backup_uptimekuma_push_url }}"
+restart_needed=false
+
+# A nightly Kuma restart can postpone its missing-heartbeat check indefinitely.
+finish_backup() {
+    local result=$? url="$PUSH_URL"
+    trap - EXIT
+    if $restart_needed; then
+        docker compose up -d || result=1
+    fi
+    if (( result != 0 )); then
+        logger -t "$SCRIPT_NAME" -p user.err "Backup failed with exit code $result"
+        url="${PUSH_URL%%\?*}?status=down&msg=Immich+backup+failed&ping="
+    else
+        logger -t "$SCRIPT_NAME" -p user.info "Backup completed successfully"
+    fi
+    if ! curl -fsS --max-time 10 --retry 4 --retry-connrefused --retry-delay 10 -o /dev/null "$url"; then
+        logger -t "$SCRIPT_NAME" -p user.err "Uptime Kuma push failed"
+        exit 1
+    fi
+    logger -t "$SCRIPT_NAME" -p user.info "Uptime Kuma push completed"
+    exit "$result"
+}
+trap finish_backup EXIT
+
+mountpoint -q /mnt/storage/smb || { logger -t "$SCRIPT_NAME" -p user.err "Backup mount missing"; exit 1; }
 
 logger -t "$SCRIPT_NAME" -p user.info "Starting Immich backup"
 
@@ -28,16 +55,14 @@ sleep 5
 
 # Dump database
 logger -t "$SCRIPT_NAME" -p user.info "Dumping database"
-docker exec -t "$POSTGRES_CONTAINER" pg_dumpall --clean --if-exists --username=postgres | gzip > "$BACKUP_DEST_DIR/immich_db.sql.gz"
-if [ "${PIPESTATUS[0]}" -ne 0 ]; then
-    logger -t "$SCRIPT_NAME" -p user.err "Database dump failed"
-    docker compose up -d  # Try to restart services
-    exit 1
-fi
+docker exec "$POSTGRES_CONTAINER" pg_dumpall --clean --if-exists --username=postgres | gzip > "$BACKUP_DEST_DIR/immich_db.sql.gz.tmp"
+gzip -t "$BACKUP_DEST_DIR/immich_db.sql.gz.tmp"
+mv -f "$BACKUP_DEST_DIR/immich_db.sql.gz.tmp" "$BACKUP_DEST_DIR/immich_db.sql.gz"
 
 # Stop services for consistent data sync
 logger -t "$SCRIPT_NAME" -p user.info "Stopping services for data sync"
-docker compose down || logger -t "$SCRIPT_NAME" -p user.warning "Failed to stop services cleanly"
+restart_needed=true
+docker compose down
 
 # Remove stale directories that are now stored permanently on SMB.
 rm -rf "$BACKUP_DEST_DIR/data/library/thumbs" "$BACKUP_DEST_DIR/data/library/encoded-video"
@@ -53,23 +78,3 @@ rsync -avh --delete \
     --exclude 'library/thumbs.pre-migration-backup' \
     --exclude 'library/encoded-video.pre-migration-backup' \
     . "$BACKUP_DEST_DIR/data/"
-RSYNC_STATUS=$?
-
-# Restart services
-logger -t "$SCRIPT_NAME" -p user.info "Restarting services"
-docker compose up -d || logger -t "$SCRIPT_NAME" -p user.err "CRITICAL: Failed to restart services"
-
-if [ $RSYNC_STATUS -ne 0 ]; then
-    logger -t "$SCRIPT_NAME" -p user.err "Data sync failed"
-    exit 1
-fi
-
-logger -t "$SCRIPT_NAME" -p user.info "Backup completed successfully"
-HTTP_STATUS=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ immich_backup_uptimekuma_push_url }}")
-CURL_EXIT_CODE=$?
-
-if [ $CURL_EXIT_CODE -eq 0 ]; then
-    logger -t "$SCRIPT_NAME" -p user.info "Uptime Kuma push completed with HTTP status $HTTP_STATUS"
-else
-    logger -t "$SCRIPT_NAME" -p user.warning "Uptime Kuma push failed with curl exit code $CURL_EXIT_CODE and HTTP status $HTTP_STATUS"
-fi

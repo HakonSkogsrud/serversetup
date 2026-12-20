@@ -4,8 +4,8 @@
     src: immich_backup.sh.j2
     dest: "/usr/local/bin/{{ immich_backup_script_name }}.sh"
     owner: root
-    group: root
-    mode: "0755"
+    group: "{{ template.user }}"
+    mode: "0750"
 
 - name: Deploy systemd service unit
   ansible.builtin.template:
