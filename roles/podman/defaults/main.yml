@@ -1,4 +1,0 @@
----
-podman_packages:
-  - podman
-  - podman-compose

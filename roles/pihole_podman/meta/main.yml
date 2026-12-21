@@ -1,4 +1,0 @@
----
-dependencies:
-  - role: firewall
-  - role: podman
