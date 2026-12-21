@@ -74,7 +74,8 @@ docker exec -i "$container" mariadb "${db_client[@]}" < "$scratch/kuma.sql"
 
 [[ "$(docker exec "$container" mariadb "${db_client[@]}" --batch --skip-column-names kuma \
     -e "SELECT EXISTS(SELECT 1 FROM user)")" == 1 ]]
-docker exec "$container" mariadb-admin "${db_client[@]}" shutdown
+# Stop PID 1 directly so Docker cannot kill a waiting shutdown client.
+docker stop --signal SIGTERM --time 60 "$container" >/dev/null
 [[ "$(docker wait "$container")" == 0 ]]
 
 # Publish only a complete archive. Retain the previous backups on failure.
