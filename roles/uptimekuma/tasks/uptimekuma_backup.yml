@@ -1,21 +1,18 @@
 ---
-- name: ensure backup directory exists
-  ansible.builtin.file:
-    path: "{{ uptimekuma_backup_dir }}"
-    state: directory
-    owner: "{{ template.user }}"
-    group: "{{ template.user }}"
-    mode: "0755"
+- name: Install tools for scheduled backup
+  ansible.builtin.include_tasks: install_restore.yml
 
-- name: copy backup script
+- name: Install the backup script
   ansible.builtin.template:
     src: uptimekuma_backup.sh.j2
     dest: "/usr/local/bin/{{ uptimekuma_script_name }}.sh"
     owner: root
     group: root
-    mode: "0755"
+    mode: "0700"
+    validate: /bin/bash -n %s
+  no_log: true
 
-- name: copy systemd service unit
+- name: Copy systemd service unit
   ansible.builtin.template:
     src: uptimekuma_backup.service.j2
     dest: "/etc/systemd/system/{{ uptimekuma_script_name }}.service"
@@ -24,7 +21,7 @@
     mode: "0644"
   notify: Reload systemd
 
-- name: copy systemd timer unit
+- name: Copy systemd timer unit
   ansible.builtin.template:
     src: uptimekuma_backup.timer.j2
     dest: "/etc/systemd/system/{{ uptimekuma_script_name }}.timer"
@@ -33,7 +30,7 @@
     mode: "0644"
   notify: Reload systemd
 
-- name: enable and start uptimekuma backup timer
+- name: Enable and start uptimekuma backup timer
   ansible.builtin.systemd:
     name: "{{ uptimekuma_script_name }}.timer"
     enabled: true

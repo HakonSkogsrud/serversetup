@@ -1,15 +1,20 @@
 ---
-- name: check if uptimekuma data directory exists
-  ansible.builtin.stat:
-    path: "{{ uptimekuma_data_dir }}"
-  register: uptimekuma_data_exists
+- name: Install Docker on the shared host
+  ansible.builtin.include_role:
+    name: docker
+  when: inventory_hostname == 'services'
 
-- name: restore uptimekuma if data dir missing
+- name: Recover services from its verified pre-rebuild backup
   ansible.builtin.include_tasks: restore.yml
-  when: not uptimekuma_data_exists.stat.exists
+  when: uptimekuma_restore_archive | length > 0
 
-- name: setup uptimekuma
+- name: Require a restored database before starting dedicated Kuma
+  ansible.builtin.command: test -d {{ uptimekuma_data_dir }}/mariadb/kuma
+  changed_when: false
+  when: inventory_hostname == 'uptimekuma'
+
+- name: Deploy Kuma
   ansible.builtin.include_tasks: uptimekuma.yml
 
-- name: setup uptimekuma backup
+- name: Schedule online backups
   ansible.builtin.include_tasks: uptimekuma_backup.yml

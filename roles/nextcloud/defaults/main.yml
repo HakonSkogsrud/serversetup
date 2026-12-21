@@ -36,7 +36,7 @@ nextcloud_backup_retention_days: 14
 nextcloud_backup_on_deploy: true
 # Set this to the URL of a Uptime Kuma push monitor. A successful backup
 # pushes only after Nextcloud has returned to its intended running state.
-nextcloud_backup_uptimekuma_push_url: "http://10.0.0.44:3001/api/push/o7cftEioKypKQ0h0nejjAbvqnAvS0mEs?status=up&msg=OK&ping="
+nextcloud_backup_uptimekuma_push_url: "{{ uptimekuma_base_url }}/api/push/o7cftEioKypKQ0h0nejjAbvqnAvS0mEs?status=up&msg=OK&ping="
 nextcloud_apps:
   - calendar
   - contacts

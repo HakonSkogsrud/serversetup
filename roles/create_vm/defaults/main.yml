@@ -1,3 +1,6 @@
 ---
 # Hosts may override this to select an architecture-specific AlmaLinux 10 template.
 create_vm_template_vmid: "{{ template.vmid }}"
+# Fresh-VM callers can reject recreation and finish configuration before first boot.
+create_vm_require_new: false
+create_vm_allow_reboot: true

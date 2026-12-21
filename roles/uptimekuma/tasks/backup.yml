@@ -1,43 +1,16 @@
 ---
-- name: Check if uptimekuma data directory exists
-  ansible.builtin.stat:
-    path: "{{ uptimekuma_data_dir }}"
-  register: uptimekuma_backup_data_exists
+- name: Install the online backup job
+  ansible.builtin.include_tasks: uptimekuma_backup.yml
 
-- name: Backup uptimekuma
-  when: uptimekuma_backup_data_exists.stat.exists
-  block:
-    - name: Ensure backup directory exists with correct ownership
-      ansible.builtin.file:
-        path: "{{ uptimekuma_backup_dir }}"
-        state: directory
-        owner: "{{ template.user }}"
-        group: "{{ template.user }}"
-        mode: "0755"
+- name: Back up and validate Kuma without sending a scheduled heartbeat
+  ansible.builtin.command: /usr/local/bin/{{ uptimekuma_script_name }}.sh --manual
+  register: uptimekuma_manual_backup
+  changed_when: true
 
-    - name: stop uptimekuma container
-      ansible.builtin.shell:
-        cmd: docker compose stop
-        chdir: "{{ uptimekuma_data_dir | dirname }}"
-      become_user: "{{ template.user }}"
-      changed_when: true
+- name: Remember this exact archive for restore
+  ansible.builtin.set_fact:
+    uptimekuma_archive_path: "{{ uptimekuma_manual_backup.stdout_lines | last | regex_replace('^Uptime Kuma backup published at ', '') }}"
 
-    - name: create backup of uptimekuma data directory
-      ansible.builtin.shell:
-        cmd: >
-          tar -czf {{ uptimekuma_backup_dir }}/uptimekuma_$(date +%Y%m%d_%H%M%S).tar.gz
-          -C {{ uptimekuma_data_dir | dirname }} {{ uptimekuma_data_dir | basename }}
-      become_user: "{{ template.user }}"
-      changed_when: true
-
-    - name: fix ownership of backup files
-      ansible.builtin.shell:
-        cmd: chown {{ template.user }}:{{ template.user }} {{ uptimekuma_backup_dir }}/*
-      changed_when: true
-
-    - name: start uptimekuma container
-      ansible.builtin.shell:
-        cmd: docker compose start
-        chdir: "{{ uptimekuma_data_dir | dirname }}"
-      become_user: "{{ template.user }}"
-      changed_when: true
+- name: Require a verified archive before continuing
+  ansible.builtin.assert:
+    that: uptimekuma_archive_path is match('^' ~ (uptimekuma_backup_dir | regex_escape) ~ '/uptimekuma_v1_[0-9]{8}[.]tar[.]gz$')

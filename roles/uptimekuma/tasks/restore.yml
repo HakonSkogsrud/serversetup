@@ -1,47 +1,42 @@
 ---
-- name: Find newest uptimekuma backup
-  ansible.builtin.shell:
-    cmd: "ls -t uptimekuma_*.tar.gz 2>/dev/null | head -1"
-    chdir: "{{ uptimekuma_backup_dir }}"
-  register: newest_backup
-  failed_when: false
+- name: Validate explicit archive and source image reference
+  ansible.builtin.assert:
+    that:
+      - uptimekuma_restore_archive is match('^/')
+      - uptimekuma_image is match('^[^@ ]+@sha256:[0-9a-f]{64}$')
+    fail_msg: Supply an absolute archive path and the verified source image by immutable registry digest.
 
-- name: Check if uptimekuma compose file exists
-  ansible.builtin.stat:
-    path: "{{ uptimekuma_data_dir | dirname }}/docker-compose.yml"
-  register: uptimekuma_compose_file
+- name: Fetch the pinned source image
+  ansible.builtin.command: docker pull {{ uptimekuma_image }}
+  changed_when: true
 
-- name: Restore uptimekuma data
-  when: newest_backup.stdout | length > 0
-  block:
-    - name: Stop uptimekuma container
-      ansible.builtin.shell:
-        cmd: docker compose stop
-        chdir: "{{ uptimekuma_data_dir | dirname }}"
-      changed_when: true
-      when: uptimekuma_compose_file.stat.exists
+- name: Ensure Uptime Kuma parent directory exists
+  ansible.builtin.file:
+    path: "{{ uptimekuma_data_dir | dirname }}"
+    state: directory
+    owner: "{{ template.user }}"
+    group: "{{ template.user }}"
+    mode: "0755"
+  become: true
 
-    - name: Ensure uptimekuma parent directory exists
-      ansible.builtin.file:
-        path: "{{ uptimekuma_data_dir | dirname }}"
-        state: directory
-        owner: "{{ template.user }}"
-        group: "{{ template.user }}"
-        mode: "0755"
+- name: Install tools for explicit restore
+  ansible.builtin.include_tasks:
+    file: install_restore.yml
+    apply:
       become: true
 
-    - name: Extract backup to data directory
-      ansible.builtin.unarchive:
-        src: "{{ uptimekuma_backup_dir }}/{{ newest_backup.stdout }}"
-        dest: "{{ uptimekuma_data_dir | dirname }}"
-        remote_src: true
-        owner: "{{ template.user }}"
-        group: "{{ template.user }}"
-      become: true
+- name: Restore the explicit data archive
+  ansible.builtin.command:
+    argv:
+      - /usr/local/bin/uptimekuma_restore.sh
+      - "{{ uptimekuma_restore_archive }}"
+      - "{{ uptimekuma_image }}"
+      - "{{ uptimekuma_data_dir }}"
+      - activate
+  register: uptimekuma_restore
+  changed_when: "'Restored Kuma data published' in uptimekuma_restore.stdout"
+  become: true
 
-    - name: Start uptimekuma container
-      ansible.builtin.shell:
-        cmd: docker compose start
-        chdir: "{{ uptimekuma_data_dir | dirname }}"
-      changed_when: true
-      when: uptimekuma_compose_file.stat.exists
+- name: Report database verification results
+  ansible.builtin.debug:
+    var: uptimekuma_restore.stdout_lines

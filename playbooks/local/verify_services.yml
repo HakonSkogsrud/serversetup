@@ -3,7 +3,7 @@
 # managed by this repo are enabled and in the correct active state.
 #
 # Usage:
-#   ansible-playbook playbooks/verify_services.yml --vault-password-file=<vault-file>
+#   ansible-playbook playbooks/local/verify_services.yml --vault-password-file=<vault-file>
 #
 # This playbook makes NO changes to any host — it only reads state and asserts.
 
@@ -12,7 +12,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -32,7 +32,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -50,7 +50,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -64,17 +64,29 @@
       - couchdb-backup.timer
       - pihole-health.timer
       - mount-probe.timer
-      - uptimekuma_backup.timer
       - vaultwarden_backup.timer
   tasks:
     - name: Include verification tasks
       ansible.builtin.include_tasks: "{{ playbook_dir }}/verify_tasks.yml"
+
+- name: Verify the backup timer on the authoritative Kuma host
+  hosts: services:uptimekuma
+  become: true
+  gather_facts: false
+  vars:
+    expected_timers:
+      - uptimekuma_backup.timer
+  tasks:
+    - name: Include Kuma timer verification
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/verify_tasks.yml"
+      when: inventory_hostname == ('uptimekuma' if services_uptimekuma_retired | bool else 'services')
+
 - name: Verify systemd units on immich
   hosts: immich
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -94,7 +106,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -114,7 +126,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -133,7 +145,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -152,7 +164,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -171,7 +183,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -190,7 +202,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -214,7 +226,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - tailscaled.service

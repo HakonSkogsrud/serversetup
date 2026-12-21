@@ -1,12 +1,12 @@
 services:
   uptime-kuma:
-    image: louislam/uptime-kuma:2
+    image: {{ uptimekuma_image | to_json }}
     container_name: uptime-kuma
     restart: unless-stopped
     ports:
-      - "3001:3001"
+      - {{ ("3001:3001" if inventory_hostname == "services" else vms.uptimekuma.ip ~ ":3001:3001") | to_json }}
     volumes:
-      - ./data:/app/data
+      - "./data:/app/data{{ ':Z' if inventory_hostname == 'uptimekuma' else '' }}"
     networks:
       - monitoring
 

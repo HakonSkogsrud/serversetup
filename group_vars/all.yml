@@ -1,12 +1,21 @@
 ---
 gateway: 10.0.0.138
 
+# Keep production senders on services until the explicit cutover.
+kuma_owner: "{{ lookup('env', 'KUMA_ACTIVE') or 'services' }}"
+services_uptimekuma_retired: "{{ kuma_owner == 'dedicated' }}"
+uptimekuma_base_url: "http://{{ vms.uptimekuma.ip if services_uptimekuma_retired | bool else vms.services.ip }}:3001"
+
 vms:
   backupserver:
     ip: 100.80.220.101
   services:
     ip: 10.0.0.44
     vmid: 4001
+  uptimekuma:
+    ip: "{{ lookup('env', 'KUMA_VM_IP') }}"
+    vmid: "{{ lookup('env', 'KUMA_VM_ID') }}"
+    port: 3001
   subnet_router:
     ip: 10.0.0.78
   samba:

@@ -21,6 +21,9 @@ all:
         services:
           ansible_user: "{{ template.user }}"
           ansible_host: "{{ vms.services.ip }}"
+        uptimekuma:
+          ansible_user: "{{ template.user }}"
+          ansible_host: "{{ vms.uptimekuma.ip }}"
         fedora:
           ansible_host: 127.0.0.1
           ansible_connection: local

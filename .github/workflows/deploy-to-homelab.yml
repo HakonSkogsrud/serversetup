@@ -2,10 +2,16 @@ name: Deploy to Homelab
 on:
   workflow_dispatch:
 
+concurrency:
+  group: homelab-deployment
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: self-hosted
     env:
+      KUMA_ACTIVE: ${{ vars.KUMA_ACTIVE }}
+      KUMA_VM_IP: ${{ vars.KUMA_VM_IP }}
       ANSIBLE_CONFIG: ./ansible.cfg
       ANSIBLE_HOST_KEY_CHECKING: "False"
       ANSIBLE_SSH_ARGS: "-o ControlMaster=auto -o ControlPersist=60s -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no"
@@ -36,6 +42,29 @@ jobs:
         uses: webfactory/ssh-agent@v0.9.0
         with:
           ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: Check Kuma ownership before changing any infrastructure
+        env:
+          KUMA_KNOWN_HOSTS: ${{ secrets.KUMA_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          case "$KUMA_ACTIVE" in
+            dedicated)
+              test -n "$KUMA_VM_IP"
+              hosts=$(mktemp)
+              trap 'rm -f "$hosts"' EXIT
+              printf '%s\n' "${KUMA_KNOWN_HOSTS:?}" > "$hosts"
+              export ANSIBLE_HOST_KEY_CHECKING=True
+              export ANSIBLE_SSH_ARGS="-o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$hosts"
+              ansible-playbook playbooks/proxmox_primary/uptimekuma_control.yml --tags rebuild_check \
+                --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+              ;;
+            ""|services)
+              ansible-playbook playbooks/proxmox_primary/uptimekuma_control.yml --limit services --tags source_check \
+                --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+              ;;
+            *) echo "Kuma handoff in progress. Use the dedicated workflow."; exit 1 ;;
+          esac
 
       - name: "[Proxmox Primary] Proxmox"
         run: ansible-playbook playbooks/proxmox_primary/proxmox.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")

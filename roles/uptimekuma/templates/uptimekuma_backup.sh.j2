@@ -1,42 +1,85 @@
 #!/bin/bash
-set -e
+set -Eeuo pipefail
+umask 077
 
-# Configuration
-SCRIPT_NAME="{{ uptimekuma_script_name }}"
-DATA_DIR="{{ uptimekuma_data_dir }}"
-BACKUP_ROOT="{{ uptimekuma_backup_dir }}"
-BACKUP_PATH="$BACKUP_ROOT/uptimekuma_$(date +%Y%m%d_%H%M%S).tar.gz"
-KEEP_COUNT=7
+data_dir={{ uptimekuma_data_dir | quote }}
+backup_dir={{ uptimekuma_backup_dir | quote }}
+backup_mount={{ uptimekuma_backup_mount | quote }}
+push_url={{ uptimekuma_backup_uptimekuma_push_url | quote }}
+scratch=
+pending=
 
-# Notify
-logger -t "$SCRIPT_NAME" "Starting uptimekuma backup"
+finish() {
+    local result=$? status=up message=OK
+    trap - EXIT
+    if [[ -n "$pending" ]]; then rm -f -- "$pending" || true; fi
+    if [[ -n "$scratch" ]]; then rm -rf -- "$scratch" || true; fi
+    if (( result != 0 )); then
+        echo "Uptime Kuma backup failed" >&2
+        status=down
+        message="Backup failed"
+    fi
+    if [[ -n "$push_url" && "${1:-}" != --manual ]]; then
+        if ! curl --fail --silent --max-time 10 --output /dev/null --get \
+            --data-urlencode "status=$status" --data-urlencode "msg=$message" "$push_url"; then
+            echo "Uptime Kuma backup status delivery failed" >&2
+            if (( result == 0 )); then result=1; fi
+        fi
+    fi
+    exit "$result"
+}
+trap 'finish "${1:-}"' EXIT
 
-# Stop container to ensure data integrity
-cd "{{ uptimekuma_data_dir | dirname }}"
-docker compose -f "{{ uptimekuma_data_dir }}/../docker-compose.yml" stop uptime-kuma || true
+[[ "$(realpath -e -- "$backup_mount")" == "$backup_mount" ]]
+[[ "$(realpath -m -- "$backup_dir")" == "$backup_dir" ]]
+[[ "$backup_dir" == "$backup_mount/"* ]]
+[[ "$(realpath -e -- "$data_dir")" != "$backup_mount" ]]
+[[ "$(realpath -e -- "$data_dir")" != "$backup_mount/"* ]]
+cd -- "$backup_mount"
+mountpoint -q -- "$backup_mount"
+mkdir -p -- "$backup_dir"
+cd -- "$backup_dir"
+mountpoint -q -- "$backup_mount"
+exec 9>.uptimekuma-backup.lock
+flock -n 9
 
-# Create backup
-tar -czf "$BACKUP_PATH" -C "$DATA_DIR" .
+scratch=$(mktemp -d /var/tmp/uptimekuma-backup.XXXXXXXX)
+mkdir -- "$scratch/assets"
+source_id=$(docker inspect --format '{% raw %}{{.Id}}{% endraw %}' uptime-kuma)
+# Pin subsequent operations to this container and verify its start time before publication.
+started=$(docker inspect --format '{% raw %}{{.State.StartedAt}}{% endraw %}' "$source_id")
+docker inspect --format '{% raw %}{{.Image}}{% endraw %}' "$source_id" > "$scratch/image-id"
+db_client=(--no-defaults --protocol=socket --socket=/app/data/run/mariadb.sock --user=node)
+nontransactional=$(docker exec --user node "$source_id" mariadb "${db_client[@]}" --batch --skip-column-names \
+    --execute "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'kuma' AND table_type = 'BASE TABLE' AND engine <> 'InnoDB'")
+[[ "$nontransactional" == 0 ]]
+docker exec --user node "$source_id" mariadb-dump "${db_client[@]}" \
+    --single-transaction --quick --skip-lock-tables --triggers --routines --events --databases kuma \
+    > "$scratch/kuma.sql"
 
-# Restart container
-docker compose -f "{{ uptimekuma_data_dir }}/../docker-compose.yml" start uptime-kuma || true
+tar -C "$data_dir" --exclude='./mariadb' --exclude='./run' --exclude='./kuma.db*' \
+    --exclude='./.uptimekuma-restore' -cf - . | tar -C "$scratch/assets" -xf -
+(
+    cd -- "$scratch"
+    find assets image-id kuma.sql -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum -- > SHA256SUMS
+    tar -czf archive.tar.gz -- assets image-id kuma.sql SHA256SUMS
+)
+/usr/local/bin/uptimekuma_restore.sh "$scratch/archive.tar.gz" "$(cat "$scratch/image-id")" "$data_dir" rehearse
+[[ "$(docker inspect --format '{% raw %}{{.State.StartedAt}} {{.State.Running}}{% endraw %}' "$source_id")" == "$started true" ]]
+[[ "$(docker inspect --format '{% raw %}{{.Id}}{% endraw %}' uptime-kuma)" == "$source_id" ]]
 
-# Cleanup: Sort by date and keep only the most recent backups
-cd "$BACKUP_ROOT"
-ls -1dt uptimekuma_*.tar.gz | tail -n +$((KEEP_COUNT + 1)) | xargs rm -f 2>/dev/null || true
-
-logger -t "$SCRIPT_NAME" "Backup completed: $BACKUP_PATH"
-{% if uptimekuma_backup_uptimekuma_push_url %}
-
-# Wait for Uptime Kuma to be ready after restart
-sleep 10
-
-HTTP_STATUS=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ uptimekuma_backup_uptimekuma_push_url }}") || true
-CURL_EXIT_CODE=$?
-
-if [ $CURL_EXIT_CODE -eq 0 ] && [ "$HTTP_STATUS" = "200" ]; then
-    logger -t "$SCRIPT_NAME" -p user.info "Uptime Kuma push completed with HTTP status $HTTP_STATUS"
-else
-    logger -t "$SCRIPT_NAME" -p user.warning "Uptime Kuma push failed with curl exit code $CURL_EXIT_CODE and HTTP status $HTTP_STATUS"
-fi
-{% endif %}
+# Rename within the backup directory after verifying the copy on that filesystem.
+archive="uptimekuma_v1_$(date -u +%Y%m%d).tar.gz"
+pending=$(mktemp .uptimekuma-pending.XXXXXXXX)
+cp -- "$scratch/archive.tar.gz" "$pending"
+cmp -- "$scratch/archive.tar.gz" "$pending"
+sync -f -- "$pending"
+mv -fT -- "$pending" "$archive"
+pending=
+sync -f -- .
+shopt -s nullglob
+archives=(uptimekuma_v1_[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9].tar.gz)
+{% raw %}if (( ${#archives[@]} > 7 )); then
+    rm -- "${archives[@]:0:${#archives[@]}-7}"
+fi{% endraw %}
+echo "Uptime Kuma backup published at $backup_dir/$archive"

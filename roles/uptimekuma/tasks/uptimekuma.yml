@@ -1,25 +1,26 @@
 ---
-- name: ensure uptimekuma directory exists
+- name: Ensure uptimekuma directory exists
   ansible.builtin.file:
     path: "{{ uptimekuma_data_dir }}"
     state: directory
     owner: "{{ template.user }}"
     group: "{{ template.user }}"
-    mode: "0755"
+    mode: "0700"
 
-- name: copy docker-compose.yml
+- name: Copy docker-compose.yml
   ansible.builtin.template:
     src: docker-compose.yml.j2
     dest: "{{ uptimekuma_data_dir | dirname }}/docker-compose.yml"
     owner: "{{ template.user }}"
     group: "{{ template.user }}"
     mode: "0644"
-  notify: Restart uptimekuma
 
-- name: start uptimekuma container
+- name: Start uptimekuma container
   community.docker.docker_compose_v2:
     project_src: "{{ uptimekuma_data_dir | dirname }}"
     state: present
+    recreate: "{{ 'auto' if inventory_hostname == 'uptimekuma' else 'never' }}"
+    pull: "{{ 'never' if inventory_hostname == 'uptimekuma' or uptimekuma_restore_archive | length > 0 else 'missing' }}"
   become: true
 
 - name: Configure firewalld for UptimeKuma
@@ -29,3 +30,4 @@
     state: enabled
     immediate: true
   become: true
+  when: inventory_hostname == 'services'

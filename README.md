@@ -17,6 +17,7 @@ My homelab uses a strict GitOps principle where a single GitHub repository is th
 - **"Nuke and Pave" Pipeline:** A **`github-runner` VM** executes the CI/CD pipeline. To prevent drift, major updates involve destroying the old instance and reprovisioning a new one from the Golden Image.
 - **Weekly Maintenance:** Ansible configures local **cron jobs** on VMs to handle OS updates, service restarts, and updates for Pi-hole and Docker Compose apps.
 - **Monitoring:** **UptimeKuma** tracks service uptime with push/ping/HTTP checks across the infrastructure.
+- **Kuma migration** — [Primary VM and manual GitHub Actions runbook](plans/uptimekuma-primary.md).
 - **Observability:** Alloy forwards systemd journal and Docker logs to Loki.
 
 ### Core Infrastructure & Security
@@ -175,7 +176,7 @@ zpool export lacierugged
 | `sanoid.timer` | Every 15 min | proxmox |
 | `syncoid.timer` | Mon 03:00 | proxmox |
 | `docker-auto-update.timer` | Wed 03:00 | services, immich |
-| `uptimekuma_backup.timer` | Daily 01:00 | services |
+| `uptimekuma_backup.timer` | Daily 02:30 UTC after rollout | services until handoff, then uptimekuma |
 | `couchdb-backup.timer` | Daily 02:00 | services |
 | `vaultwarden_backup.timer` | Daily 02:15 | services |
 | `immich-backup.timer` | Daily 01:00 | immich |

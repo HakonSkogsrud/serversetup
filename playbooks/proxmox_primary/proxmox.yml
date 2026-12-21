@@ -8,7 +8,7 @@
       - /dev/disk/by-id/nvme-WD_Blue_SN5000_1TB_24262A804614
       - /dev/disk/by-id/nvme-WD_Blue_SN5000_4TB_24460V807373
       - /dev/disk/by-id/ata-CT4000BX500SSD1_2518E9BB75D7
-    disk_health_push_url: "http://10.0.0.44:3001/api/push/fsHAYxJMTezNZJ9shAUyuiOgGHPXjp7u?status=up&msg=OK&ping="
+    disk_health_push_url: "{{ uptimekuma_base_url }}/api/push/fsHAYxJMTezNZJ9shAUyuiOgGHPXjp7u?status=up&msg=OK&ping="
   roles:
     - role: create_template_vm
       tags: [template]

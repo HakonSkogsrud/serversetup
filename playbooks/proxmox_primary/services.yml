@@ -4,6 +4,7 @@
   gather_facts: false
   vars_files:
     - ../../secrets.yml
+  any_errors_fatal: true
   tasks:
     - name: Take backup of syncthing config
       ansible.builtin.include_role:
@@ -11,11 +12,24 @@
         tasks_from: backup.yml
       when: force_recreate | default(false) | bool
 
-    - name: Take backup of uptimekuma
-      ansible.builtin.include_role:
-        name: uptimekuma
-        tasks_from: backup.yml
-      when: force_recreate | default(false) | bool
+    - name: Protect Kuma during an explicit rebuild of the original services host
+      when: force_recreate | default(false) | bool and not services_uptimekuma_retired
+      block:
+        - name: Remember the running image
+          ansible.builtin.shell: |
+            docker image inspect --format '{{ '{{index .RepoDigests 0}}' }}' "$(docker inspect --format '{{ '{{.Image}}' }}' uptime-kuma)"
+          changed_when: false
+          register: kuma_digest
+
+        - name: Back up and verify Kuma
+          ansible.builtin.include_role:
+            name: uptimekuma
+            tasks_from: backup.yml
+
+        - name: Carry recovery inputs into the replacement VM
+          ansible.builtin.set_fact:
+            uptimekuma_image: "{{ kuma_digest.stdout }}"
+            uptimekuma_restore_archive: "{{ uptimekuma_archive_path }}"
 
     - name: Take backup of current couchdb
       ansible.builtin.include_role:
@@ -76,10 +90,9 @@
       - "/home/{{ template.user }}/couchdb/docker-compose.yml"
       - "/home/{{ template.user }}/caddy/docker-compose.yml"
       - "/home/{{ template.user }}/vaultwarden/docker-compose.yml"
-      - "/home/{{ template.user }}/uptimekuma/docker-compose.yml"
       - "/home/{{ template.user }}/loki/docker-compose.yml"
       - "/home/{{ template.user }}/syncthing/docker-compose.yml"
-    docker_auto_update_uptimekuma_push_url: "http://10.0.0.44:3001/api/push/9ZVVWCZP0NfHGzCdtzlzdoxYuB2nOFC2?status=up&msg=OK&ping="
+    docker_auto_update_uptimekuma_push_url: "{{ uptimekuma_base_url }}/api/push/9ZVVWCZP0NfHGzCdtzlzdoxYuB2nOFC2?status=up&msg=OK&ping="
     alloy_docker_installed: true
     scheduled_reboot_timer_calendar: "Sun *-*-* 01:00:00"
   roles:
@@ -99,6 +112,7 @@
     - echovault
     - caddy
     - vaultwarden
-    - uptimekuma
+    - role: uptimekuma
+      when: not services_uptimekuma_retired
     - loki
     - nebula_sync

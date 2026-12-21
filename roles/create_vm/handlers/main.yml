@@ -2,6 +2,7 @@
 - name: Reboot VM
   ansible.builtin.command:
     cmd: "qm reboot {{ create_vm_newid }}"
+  when: create_vm_allow_reboot | bool
   listen: "reboot vm"
   changed_when: true
 
@@ -14,4 +15,5 @@
     delay: 10
     timeout: 600
   delegate_to: localhost
+  when: create_vm_allow_reboot | bool
   listen: "reboot vm"

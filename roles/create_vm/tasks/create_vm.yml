@@ -1,4 +1,9 @@
 ---
+- name: Reject forced recreation for fresh-VM-only deployments
+  ansible.builtin.assert:
+    that: not force_recreate | default(false) | bool
+  when: create_vm_require_new | bool
+
 # --- Python Setup ---
 - name: Ensure Python 3 and venv are installed
   ansible.builtin.package:
@@ -70,9 +75,15 @@
   failed_when: false
   changed_when: false
 
+- name: Refuse to configure an existing VM when creation is required
+  ansible.builtin.assert:
+    that: create_vm_status_check.rc != 0
+  when: create_vm_require_new | bool
+
 # 2. Only runs if the VM was NOT found (rc != 0)
 - name: Clone VM and Apply Network Config (CLI)
   ansible.builtin.shell: |
+    set -e
     # Clone the VM
     qm clone {{ create_vm_template_vmid }} {{ create_vm_newid }} --name {{ create_vm_name }} --full 1
 
@@ -100,7 +111,8 @@
     cur_memory: "{{ config.memory | default(512) | int }}"
     cur_balloon: "{{ config.balloon | default(cur_memory) | int }}"
   when:
-    - (cur_cores != create_vm_cores | int) or
+    - (create_vm_require_new | bool and config.onboot | default(0) | int != 1) or
+      (cur_cores != create_vm_cores | int) or
       (cur_sockets != create_vm_sockets | int) or
       (cur_memory != create_vm_memory | int) or
       (cur_balloon != create_vm_balloon | int)

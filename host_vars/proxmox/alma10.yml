@@ -19,4 +19,4 @@ create_template_vm_templates:
 # Primary VM deployments clone the primary AlmaLinux 10 v3 template.
 create_vm_template_vmid: 9001
 
-create_template_vm_uptimekuma_push_url: "http://10.0.0.44:3001/api/push/eTwLuMdmUPh4H5fHLeUkgDIpuayL8rG9?status=up&msg=OK&ping="
+create_template_vm_uptimekuma_push_url: "{{ uptimekuma_base_url }}/api/push/eTwLuMdmUPh4H5fHLeUkgDIpuayL8rG9?status=up&msg=OK&ping="

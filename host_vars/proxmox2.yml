@@ -10,4 +10,4 @@ create_template_vm_alma10_template_name: alma-10-v2-cloud-template-automated
 # Secondary VM deployments clone the secondary-only AlmaLinux 10 v2 template.
 create_vm_template_vmid: 9001
 
-create_template_vm_uptimekuma_push_url: "http://10.0.0.44:3001/api/push/iGOgymQ1PXzzVGLD5YJeP5AtwA4DI5b2?status=up&msg=OK&ping="
+create_template_vm_uptimekuma_push_url: "{{ uptimekuma_base_url }}/api/push/iGOgymQ1PXzzVGLD5YJeP5AtwA4DI5b2?status=up&msg=OK&ping="
