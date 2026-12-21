@@ -75,6 +75,10 @@
     - name: Prepare dedicated Nextcloud identity
       tags: [nextcloud_identity]
       block:
+        - name: Bootstrap AlmaLinux before loading Tailscale kernel modules
+          ansible.builtin.import_role:
+            name: almalinux_vm_bootstrap
+
         - name: Install Tailscale on the Nextcloud VM
           ansible.builtin.include_role:
             name: tailscale_installation
@@ -117,7 +121,6 @@
     ansible_python_interpreter: /usr/bin/python3.12
     scheduled_reboot_timer_calendar: "Thu *-*-* 00:30:00"
   roles:
-    - almalinux_vm_bootstrap
     - scheduled_update
     - scheduled_reboot
     - nextcloud
