@@ -1,8 +1,4 @@
 ---
-- name: Refresh the identity before destroying the VM
-  ansible.builtin.import_tasks: save_identity.yml
-  when: nextcloud_backup_leave_stopped | default(false) | bool
-
 - name: Assert Nextcloud persistent storage is mounted
   ansible.builtin.command: "findmnt --noheadings --target {{ nextcloud_storage_path }} --types virtiofs"
   changed_when: false

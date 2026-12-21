@@ -88,40 +88,21 @@
             apply:
               tags: [nextcloud_identity]
 
-        - name: Check node registration
-          ansible.builtin.command: tailscale status --json
-          register: nextcloud_node_status
-          changed_when: false
-          until: >-
-            nextcloud_node_status.rc == 0 and
-            ((nextcloud_node_status.stdout | from_json).BackendState == 'Running' or
-            (not nextcloud_saved_identity.stat.exists and
-             (nextcloud_node_status.stdout | from_json).BackendState == 'NeedsLogin'))
-          retries: 15
-          delay: 2
-
-        - name: Enroll Nextcloud on first login
-          ansible.builtin.command:
-            argv: [tailscale, up, "--hostname=nextcloud", "--authkey={{ tailscale_auth_key }}"]
-          no_log: true
-          changed_when: true
-          when: (nextcloud_node_status.stdout | from_json).BackendState == 'NeedsLogin'
-
         - name: Read assigned Nextcloud identity
           ansible.builtin.command: tailscale status --json
           register: nextcloud_identity
           changed_when: false
-          until: (nextcloud_identity.stdout | from_json).Self.DNSName | length > 1
+          no_log: true
+          until: >-
+            nextcloud_identity.rc == 0 and
+            (nextcloud_identity.stdout | from_json).BackendState == 'Running' and
+            (nextcloud_identity.stdout | from_json).Self.DNSName | length > 1
           retries: 10
           delay: 2
 
         - name: Use the VM MagicDNS hostname
           ansible.builtin.set_fact:
             nextcloud_external_hostname: "{{ (nextcloud_identity.stdout | from_json).Self.DNSName.rstrip('.') }}"
-
-        - name: Persist the active Nextcloud identity
-          ansible.builtin.import_tasks: ../../roles/nextcloud/tasks/save_identity.yml
-          tags: [nextcloud_identity_save]
 
     - name: Configure private Nextcloud HTTPS endpoint
       ansible.builtin.include_role:

@@ -192,3 +192,5 @@ zpool export lacierugged
 ## Secrets
 
 `secrets.yml` is encrypted with Ansible Vault and contains database passwords, API keys, and notification tokens. The vault password is stored in `.vault_pass` (gitignored).
+
+Nextcloud restores its machine ID and Tailscale registration from the Ansible Vault files in `roles/nextcloud/files/` before the first bootstrap reboot. Refresh both encrypted files after re-enrollment. Never run two VMs with the same identity.
