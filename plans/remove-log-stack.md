@@ -1,9 +1,9 @@
-# Retire the Grafana dashboard
+# Retire centralized logging
 
-The repository no longer deploys or backs up Grafana. Alloy continues to forward logs to Loki.
+Removing the deployment roles leaves existing installations running. On hosts that are staying in place, stop and disable alloy.service before retiring Loki. Remove the Alloy package and retire its Grafana repository if nothing else uses it.
 
-Normal playbooks leave the existing Grafana container in place. To retire it on the services VM, stop the Grafana Compose project from `/home/<template.user>/grafana` and apply the updated Docker auto-update configuration. A VM rebuild is unnecessary.
+On the services VM, apply the updated Docker auto-update configuration so it cannot restart Loki. Run `docker compose down` in the Loki Compose directory under the deployment user's home. Remove the dedicated TCP 3100 and 9096 firewall allowances after checking for other consumers.
 
-After checking for other consumers, remove the dedicated TCP 3000 firewall allowance and retire any Grafana-only monitor or credentials. Retain the Grafana data and backups until they are no longer needed. Loki's ports, storage, and backups still serve the logging pipeline.
+If the earlier Grafana retirement is still pending, stop its Compose project in the same way and review TCP 3000, monitors and credentials. Keep historical data and backups until no longer needed.
 
-No live cleanup has been performed.
+Check local logs with `journalctl` and `docker compose logs`. Verify services with `ansible-playbook playbooks/local/verify_services.yml`.

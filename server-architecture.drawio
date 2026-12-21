@@ -175,14 +175,8 @@
                 <mxCell id="101" value="Nebula" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#2d7600;fontSize=10;fontColor=#000000;" parent="125" vertex="1">
                     <mxGeometry x="110" y="-9" width="70" height="30" as="geometry"/>
                 </mxCell>
-                <mxCell id="102" value="Grafana" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#2d7600;fontSize=10;fontColor=#000000;" parent="125" vertex="1">
-                    <mxGeometry x="200" y="-8" width="70" height="30" as="geometry"/>
-                </mxCell>
                 <mxCell id="146" value="couchdb" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#2d7600;fontSize=10;fontColor=#000000;" parent="125" vertex="1">
                     <mxGeometry x="110" y="31" width="70" height="30" as="geometry"/>
-                </mxCell>
-                <mxCell id="144" value="loki" style="rounded=1;whiteSpace=wrap;html=1;fillColor=#BBDEFB;strokeColor=#388e3c;fontSize=11;fontColor=#000000;" parent="125" vertex="1">
-                    <mxGeometry x="20" y="-9" width="70" height="30" as="geometry"/>
                 </mxCell>
                 <mxCell id="151" value="etc" style="rounded=1;whiteSpace=wrap;html=1;fillColor=none;strokeColor=#2d7600;fontSize=10;fontColor=#000000;" parent="125" vertex="1">
                     <mxGeometry x="380" y="35" width="70" height="30" as="geometry"/>

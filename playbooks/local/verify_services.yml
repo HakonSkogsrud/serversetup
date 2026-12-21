@@ -3,7 +3,7 @@
 # managed by this repo are enabled and in the correct active state.
 #
 # Usage:
-#   ansible-playbook playbooks/verify_services.yml --vault-password-file=<vault-file>
+#   ansible-playbook playbooks/local/verify_services.yml --vault-password-file=<vault-file>
 #
 # This playbook makes NO changes to any host — it only reads state and asserts.
 
@@ -12,10 +12,9 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
-    expected_running_services:
-      - alloy.service
+    expected_running_services: []
     expected_enabled_services:
       - zfs-load-key.service
     expected_timers:
@@ -32,10 +31,9 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
-    expected_running_services:
-      - alloy.service
+    expected_running_services: []
     expected_enabled_services: []
     expected_timers:
       - create-template-vm.timer
@@ -53,7 +51,6 @@
     - ../../secrets.yml
   vars:
     expected_running_services:
-      - alloy.service
       - docker.service
       - firewalld.service
     expected_enabled_services: []
@@ -73,10 +70,9 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
-      - alloy.service
       - docker.service
     expected_enabled_services: []
     expected_timers:
@@ -93,10 +89,9 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
-      - alloy.service
       - docker.service
       - firewalld.service
     expected_enabled_services: []
@@ -113,10 +108,9 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
-      - alloy.service
       - smb.service
       - nmb.service
     expected_enabled_services: []
@@ -132,10 +126,9 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
-      - alloy.service
       - github-runner.service
       - firewalld.service
     expected_enabled_services: []
@@ -151,10 +144,9 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
-      - alloy.service
       - tailscaled.service
       - firewalld.service
     expected_enabled_services: []
@@ -170,10 +162,9 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
-      - alloy.service
       - tailscaled.service
       - firewalld.service
     expected_enabled_services: []
@@ -189,10 +180,10 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
-      - alloy.service
+      - docker.service
       - firewalld.service
     expected_enabled_services: []
     expected_timers:
@@ -202,18 +193,18 @@
   tasks:
     - name: Include verification tasks
       ansible.builtin.include_tasks: "{{ playbook_dir }}/verify_tasks.yml"
-    - name: Verify the Podman Pi-hole container is running
-      ansible.builtin.command: podman ps --filter name=pihole --filter status=running --format "{{ '{{' }}.Names{{ '}}' }}"
-      register: pihole_podman_status
+    - name: Verify the Docker Pi-hole container is running
+      ansible.builtin.command: docker ps --filter name=pihole --filter status=running --format "{{ '{{' }}.Names{{ '}}' }}"
+      register: pihole_docker_status
       changed_when: false
-      failed_when: "'pihole' not in pihole_podman_status.stdout_lines"
+      failed_when: "'pihole' not in pihole_docker_status.stdout_lines"
 
 - name: Verify systemd units on backupserver
   hosts: backupserver
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - tailscaled.service

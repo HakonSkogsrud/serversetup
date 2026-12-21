@@ -29,9 +29,8 @@
     - almalinux_vm_bootstrap
     - scheduled_update
     - scheduled_reboot
-    - pihole_podman
+    - pihole_docker
     - internet_monitor
-    - alloy
 
 - name: Restore secondary host power-saving mode
   hosts: proxmox2
