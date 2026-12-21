@@ -82,18 +82,6 @@
       - "/home/{{ template.user }}/syncthing/docker-compose.yml"
     docker_auto_update_uptimekuma_push_url: "http://10.0.0.44:3001/api/push/9ZVVWCZP0NfHGzCdtzlzdoxYuB2nOFC2?status=up&msg=OK&ping="
     alloy_docker_installed: true
-  pre_tasks:
-    - name: Check for the old weekly reboot timer
-      ansible.builtin.stat:
-        path: /etc/systemd/system/scheduled-reboot.timer
-      register: services_reboot_timer
-
-    - name: Disable automatic reboots on services
-      ansible.builtin.systemd_service:
-        name: scheduled-reboot.timer
-        state: stopped
-        enabled: false
-      when: services_reboot_timer.stat.exists
   roles:
     - almalinux_vm_bootstrap
     - scheduled_update
