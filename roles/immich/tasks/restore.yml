@@ -98,6 +98,8 @@
 - name: Pull latest Docker images
   community.docker.docker_compose_v2_pull:
     project_src: "{{ immich_project_dir }}"
+  retries: 3
+  delay: 30
 
 - name: Restore Immich backup if DB directory missing
   ansible.builtin.shell: |
