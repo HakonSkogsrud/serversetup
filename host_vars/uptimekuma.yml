@@ -1,0 +1,4 @@
+---
+uptimekuma_image: "{{ lookup('env', 'KUMA_IMAGE') }}"
+uptimekuma_backup_dir: /mnt/storage/smb/uptimekuma-vm
+uptimekuma_base_url: "http://{{ vms.uptimekuma.ip }}:3001"

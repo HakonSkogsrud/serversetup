@@ -1,0 +1,47 @@
+---
+# Docker publishes via DNAT. Filter before translation and restore the rule on boot.
+- name: Validate the sender list before installing the filter
+  ansible.builtin.assert:
+    that: lookup('env', 'KUMA_ALLOWED_SOURCES') is match('^[0-9./, ]+$')
+
+- name: Install nftables
+  ansible.builtin.dnf:
+    name: nftables
+    state: present
+
+- name: Validate and install the sender allowlist
+  ansible.builtin.copy:
+    dest: /etc/uptimekuma.nft
+    mode: "0600"
+    validate: /usr/sbin/nft -c -f %s
+    content: |
+      table inet uptimekuma
+      flush table inet uptimekuma
+      table inet uptimekuma {
+        chain ingress {
+          type filter hook prerouting priority -110; policy accept;
+          ip daddr {{ vms.uptimekuma.ip }} tcp dport 3001 ip saddr != { {{ lookup('env', 'KUMA_ALLOWED_SOURCES') }} } drop
+        }
+      }
+
+- name: Load the filter before Docker starts on boot
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/uptimekuma-ingress.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Uptime Kuma ingress
+      Before=docker.service
+      [Service]
+      Type=oneshot
+      RemainAfterExit=yes
+      ExecStart=/usr/sbin/nft -f /etc/uptimekuma.nft
+      [Install]
+      RequiredBy=docker.service
+
+- name: Apply the filter before stopping the source
+  ansible.builtin.systemd_service:
+    name: uptimekuma-ingress.service
+    enabled: true
+    daemon_reload: true
+    state: restarted

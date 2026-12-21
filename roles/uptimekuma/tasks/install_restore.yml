@@ -1,0 +1,16 @@
+---
+- name: Install archive validator
+  ansible.builtin.copy:
+    src: uptimekuma_archive.py
+    dest: /usr/local/bin/uptimekuma_archive.py
+    owner: root
+    group: root
+    mode: "0755"
+
+- name: Install isolated archive restore script
+  ansible.builtin.copy:
+    src: uptimekuma_restore.sh
+    dest: /usr/local/bin/uptimekuma_restore.sh
+    owner: root
+    group: root
+    mode: "0700"

@@ -1,0 +1,152 @@
+---
+- name: Inspect or back up the original Kuma
+  hosts: services
+  gather_facts: false
+  any_errors_fatal: true
+  become: true
+  tags: [never, source_check, preflight, backup, migrate]
+  vars:
+    operation: "{{ ansible_run_tags | first }}"
+  tasks:
+    - name: Require services ownership before its rebuild
+      ansible.builtin.assert:
+        that: kuma_owner == 'services'
+      when: operation == 'source_check'
+
+    - name: Identify the running image for KUMA_IMAGE
+      ansible.builtin.shell: |
+        set -eu
+        mountpoint -q /mnt/storage/smb
+        test "$(docker inspect --format '{{ '{{.State.Running}}' }}' uptime-kuma)" = true
+        docker image inspect --format '{{ '{{index .RepoDigests 0}}' }}' "$(docker inspect --format '{{ '{{.Image}}' }}' uptime-kuma)"
+      changed_when: false
+      register: source_image
+      when: not services_uptimekuma_retired
+
+    - name: Show the immutable source reference
+      ansible.builtin.debug:
+        var: source_image.stdout
+      when: not services_uptimekuma_retired
+
+    - name: Require a deliberate handoff with the same image
+      ansible.builtin.assert:
+        that:
+          - kuma_owner == 'handoff'
+          - source_image.stdout == lookup('env', 'KUMA_IMAGE')
+      when: "operation == 'migrate'"
+
+    - name: Take a verified online backup
+      ansible.builtin.include_role:
+        name: uptimekuma
+        tasks_from: backup.yml
+      when: not services_uptimekuma_retired and (operation in ['backup', 'migrate'])
+
+- name: Manage the dedicated Kuma guest
+  hosts: uptimekuma
+  gather_facts: false
+  become: true
+  any_errors_fatal: true
+  tags: [never, migrate, rollback, update, backup, verify, rebuild_check, retire, senders]
+  vars:
+    operation: "{{ ansible_run_tags | first }}"
+    project: "/home/{{ template.user }}/uptimekuma"
+    archive: "{{ hostvars.services.uptimekuma_archive_path }}"
+    marker: /var/lib/uptimekuma-source-retired
+  pre_tasks:
+    - name: Skip the dedicated guest when backing up the shared host
+      ansible.builtin.meta: end_play
+      when: "operation == 'backup' and not services_uptimekuma_retired"
+
+    - name: Verify guest identity and storage
+      ansible.builtin.shell: |
+        set -euo pipefail
+        test "$(hostname -s)" = uptimekuma
+        ip -4 -o addr show | grep -F -- {{ (' ' ~ vms.uptimekuma.ip ~ '/') | quote }}
+        mountpoint -q /mnt/storage/smb
+        for unit in scheduled-reboot.timer docker-auto-update.timer scheduled-update.timer; do
+          if systemctl is-enabled --quiet "$unit" || systemctl is-active --quiet "$unit"; then exit 1; fi
+        done
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Require an immutable image before changing Kuma
+      ansible.builtin.assert:
+        that: uptimekuma_image is match('^(docker[.]io/)?louislam/uptime-kuma@sha256:[0-9a-f]{64}$')
+      when: operation in ['migrate', 'update']
+
+    - name: Read retirement state
+      ansible.builtin.stat:
+        path: "{{ marker }}"
+      register: retired
+
+    - name: Enforce handoff and rollback boundaries
+      ansible.builtin.assert:
+        that:
+          - "operation != 'rebuild_check' or retired.stat.isreg | default(false)"
+          - "operation not in ['rollback', 'migrate'] or (kuma_owner == 'handoff' and not retired.stat.exists)"
+          - "operation not in ['update', 'retire'] or services_uptimekuma_retired"
+
+  tasks:
+    - name: Perform the one-time handoff
+      ansible.builtin.include_tasks: uptimekuma_migration.yml
+      when: operation in ['migrate', 'rollback']
+
+    - name: Accept a missing old container only after retirement
+      ansible.builtin.shell: |
+        set -eu
+        ids=$(docker ps -aq --filter 'name=^/uptime-kuma$')
+        if [ -n "$ids" ]; then
+          test "$(docker inspect --format '{{ '{{.State.Status}} {{.HostConfig.RestartPolicy.Name}}' }}' uptime-kuma)" = 'exited no'
+        else
+          test "{{ retired.stat.isreg | default(false) }}" = True
+        fi
+        if systemctl is-active --quiet uptimekuma_backup.timer || systemctl is-enabled --quiet uptimekuma_backup.timer; then exit 1; fi
+      delegate_to: services
+      changed_when: false
+
+    - name: Back up the dedicated guest
+      ansible.builtin.include_role:
+        name: uptimekuma
+        tasks_from: backup.yml
+      when: "operation in ['backup', 'update']"
+
+    - name: Pull an explicitly selected update
+      ansible.builtin.command: docker pull {{ uptimekuma_image }}
+      changed_when: true
+      when: "operation == 'update'"
+
+    - name: Start the restored or updated instance
+      ansible.builtin.include_role:
+        name: uptimekuma
+      when: "operation in ['migrate', 'update']"
+
+    - name: Check container and backup timer
+      ansible.builtin.shell: |
+        set -eu
+        systemctl is-active --quiet uptimekuma_backup.timer
+        systemctl is-enabled --quiet uptimekuma_backup.timer
+        test "$(docker inspect --format '{{ '{{.State.Health.Status}}' }}' uptime-kuma)" = healthy
+      changed_when: false
+      register: health
+      until: health.rc == 0
+      retries: 30
+      delay: 4
+
+    - name: Check UI from the services network
+      ansible.builtin.uri:
+        url: "http://{{ vms.uptimekuma.ip }}:3001/"
+        use_proxy: false
+      delegate_to: services
+
+    - name: Allow routing only after the target is verified
+      ansible.builtin.set_fact:
+        kuma_route: "{{ vms.uptimekuma.ip }}"
+      when: operation in ['senders', 'migrate']
+
+    - name: End the rollback window only on explicit retirement
+      ansible.builtin.copy:
+        dest: "{{ marker }}"
+        content: "Dedicated Kuma verified. Services may be rebuilt.\n"
+        mode: "0600"
+      when: "operation == 'retire'"

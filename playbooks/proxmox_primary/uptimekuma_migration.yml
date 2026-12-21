@@ -1,0 +1,111 @@
+---
+- name: Prepare the target before stopping the source
+  when: "operation == 'migrate'"
+  block:
+    - name: Check fresh guest and backup destination
+      ansible.builtin.shell: |
+        set -eu
+        test ! -e {{ project }}/docker-compose.yml
+        test ! -e {{ project }}/data
+        test -f /var/lib/serversetup/almalinux-bootstrap-complete
+        mkdir -p -m 0700 {{ uptimekuma_backup_dir }}
+        probe=$(mktemp {{ uptimekuma_backup_dir }}/.write.XXXXXXXX)
+        unlink "$probe"
+      changed_when: true
+
+    - name: Restrict incoming connections before publishing port 3001
+      ansible.builtin.include_tasks: uptimekuma_ingress.yml
+
+    - name: Import the snapshot without starting a second scheduler
+      ansible.builtin.include_role:
+        name: uptimekuma
+        tasks_from: restore.yml
+      vars:
+        uptimekuma_restore_archive: "{{ archive }}"
+
+    - name: Read the restored image and archive fingerprint
+      ansible.builtin.command: cat {{ project }}/data/.uptimekuma-restore
+      register: restored
+      changed_when: false
+
+    - name: Remove Kuma from future weekly updates
+      ansible.builtin.lineinfile:
+        path: /usr/local/bin/docker_auto_update.sh
+        regexp: '/uptimekuma/docker-compose[.]yml'
+        state: absent
+        validate: /bin/bash -n %s
+      delegate_to: services
+      diff: false
+
+    - name: Drain any updater still using the old configuration
+      ansible.builtin.systemd_service:
+        name: docker-auto-update.service
+      delegate_to: services
+      register: updater
+      until: updater.status.ActiveState | default('') in ['inactive', 'failed']
+      retries: 60
+      delay: 5
+      changed_when: false
+
+    - name: Confirm source image and snapshot have not changed
+      ansible.builtin.shell: |
+        set -eu
+        image=$(docker inspect --format '{{ '{{.Image}}' }}' uptime-kuma)
+        hash=$(sha256sum < {{ archive | quote }})
+        test "$image ${hash%% *}" = {{ restored.stdout | quote }}
+      delegate_to: services
+      changed_when: false
+
+- name: Check the original instance is recoverable before rollback
+  ansible.builtin.shell: |
+    set -eu
+    systemctl cat uptimekuma_backup.timer >/dev/null
+    docker inspect uptime-kuma >/dev/null
+    test -d {{ project }}/data/mariadb/kuma
+  delegate_to: services
+  changed_when: false
+  when: "operation == 'rollback'"
+
+- name: Stop one scheduler before starting the other
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if systemctl cat uptimekuma_backup.timer >/dev/null 2>&1; then
+      systemctl disable --now uptimekuma_backup.timer
+    fi
+    case "$(systemctl show -p ActiveState --value uptimekuma_backup.service)" in
+      inactive|failed) ;;
+      *) exit 1 ;;
+    esac
+    ids=$(docker ps -aq --filter 'name=^/uptime-kuma$')
+    if [ -n "$ids" ]; then
+      docker update --restart=no uptime-kuma
+      docker stop --timeout 60 uptime-kuma
+      test "$(docker inspect --format '{{ '{{.State.Running}} {{.HostConfig.RestartPolicy.Name}}' }}' uptime-kuma)" = 'false no'
+    else
+      test "{{ operation == 'rollback' }}" = True
+    fi
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ 'services' if operation == 'migrate' else 'uptimekuma' }}"
+  changed_when: true
+  when: "operation in ['migrate', 'rollback']"
+
+- name: Resume the original instance and timer
+  ansible.builtin.shell: |
+    set -eu
+    docker update --restart=unless-stopped uptime-kuma
+    docker start uptime-kuma
+    systemctl enable --now uptimekuma_backup.timer
+    curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:3001/ -o /dev/null
+  delegate_to: services
+  changed_when: true
+  when: "operation == 'rollback'"
+
+- name: Allow routing only after the source is verified
+  ansible.builtin.set_fact:
+    kuma_route: "{{ vms.services.ip }}"
+  when: operation == 'rollback'
+
+- name: Finish rollback before switching senders
+  ansible.builtin.meta: end_play
+  when: "operation == 'rollback'"

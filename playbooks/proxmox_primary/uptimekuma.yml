@@ -1,0 +1,74 @@
+---
+# Run one tag from the Uptime Kuma workflow. Never include this VM in a bulk rebuild.
+- name: Reserve a fresh VM on primary Proxmox
+  hosts: proxmox
+  tags: [never, preflight, provision]
+  gather_facts: false
+  vars_files: [../../secrets.yml]
+  tasks:
+    - name: Require an unused reservation and reject forced replacement
+      ansible.builtin.assert:
+        that:
+          - not force_recreate | default(false) | bool
+          - vms.uptimekuma.vmid is match('^[1-9][0-9]{2,8}$')
+          - vms.uptimekuma.ip is match('^10[.]0[.]0[.][1-9][0-9]{0,2}$')
+          - vms.uptimekuma.ip.split('.')[-1] | int < 255
+          - vms.uptimekuma.ip not in [gateway, proxmox.ip, proxmox2.ip]
+          - vms.uptimekuma.ip not in (vms | dict2items | rejectattr('key', 'equalto', 'uptimekuma') | map(attribute='value.ip') | list)
+
+    - name: Read existing VMs and containers
+      ansible.builtin.command: pvesh get /cluster/resources --type vm --output-format json
+      register: guests
+      changed_when: false
+
+    - name: Reject an existing guest identity
+      ansible.builtin.assert:
+        that:
+          - vms.uptimekuma.vmid | int not in (guests.stdout | from_json | map(attribute='vmid') | list)
+          - "'uptimekuma' not in (guests.stdout | from_json | map(attribute='name', default='') | list)"
+
+    - name: Confirm the primary VM is a template
+      ansible.builtin.command: qm config {{ create_vm_template_vmid }}
+      register: image_config
+      changed_when: false
+      failed_when: "image_config.rc != 0 or 'template: 1' not in image_config.stdout_lines"
+
+    - name: Clone the AlmaLinux guest
+      ansible.builtin.include_role:
+        name: create_vm
+      vars:
+        create_vm_name: uptimekuma
+        create_vm_newid: "{{ vms.uptimekuma.vmid }}"
+        create_vm_ipaddr: "{{ vms.uptimekuma.ip }}"
+        create_vm_require_new: true
+        create_vm_allow_reboot: false
+        create_vm_cores: 2
+        create_vm_memory: 2048
+        create_vm_balloon: 0
+        create_vm_disk_size: 20G
+        create_vm_virtiofs_tag: "{{ virtiofs_tags.smb }}"
+      when: "'provision' in ansible_run_tags"
+
+- name: Bootstrap only the unused guest
+  hosts: uptimekuma
+  tags: [never, stage]
+  become: true
+  vars_files: [../../secrets.yml]
+  pre_tasks:
+    - name: Reject an occupied guest before the first boot update
+      ansible.builtin.shell: |
+        set -eu
+        test "$(hostname -s)" = uptimekuma
+        test ! -e /home/{{ template.user }}/uptimekuma/data
+        test ! -e /home/{{ template.user }}/uptimekuma/docker-compose.yml
+      changed_when: false
+  roles:
+    - almalinux_vm_bootstrap
+    - mount_virtiofs
+    - docker
+
+- name: Manage Kuma
+  ansible.builtin.import_playbook: uptimekuma_control.yml
+
+- name: Switch push endpoints
+  ansible.builtin.import_playbook: ../local/uptimekuma_senders.yml

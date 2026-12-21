@@ -1,0 +1,74 @@
+name: Uptime Kuma
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        type: choice
+        description: Select one operation
+        required: true
+        options: [preflight, provision, stage, backup, migrate, senders, verify, rollback, retire, update]
+      confirm:
+        description: Type the operation name to confirm changes
+        type: string
+
+permissions:
+  contents: read
+concurrency:
+  group: homelab-deployment
+  cancel-in-progress: false
+
+jobs:
+  kuma:
+    if: github.ref == 'refs/heads/main'
+    runs-on: self-hosted
+    timeout-minutes: 60
+    env:
+      OPERATION: ${{ inputs.operation }}
+      CONFIRM: ${{ inputs.confirm }}
+      KUMA_VM_IP: ${{ vars.KUMA_VM_IP }}
+      KUMA_VM_ID: ${{ vars.KUMA_VM_ID }}
+      KUMA_ACTIVE: ${{ vars.KUMA_ACTIVE }}
+      KUMA_IMAGE: ${{ vars.KUMA_IMAGE }}
+      KUMA_ALLOWED_SOURCES: ${{ vars.KUMA_ALLOWED_SOURCES }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+      - name: Run the selected Ansible tag
+        env:
+          VAULT_PASSWORD: ${{ secrets.ANSIBLE_VAULT_PASSWORD }}
+          KNOWN_HOSTS: ${{ secrets.KUMA_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          case "$OPERATION" in
+            preflight|verify) ;;
+            provision|stage|backup|migrate|senders|rollback|retire|update) test "$CONFIRM" = "$OPERATION" ;;
+            *) exit 1 ;;
+          esac
+          python3.12 - <<'PY'
+          import ipaddress as ip, os
+          env = os.environ
+          if env["OPERATION"] != "backup" or env["KUMA_ACTIVE"] == "dedicated":
+              guest = ip.IPv4Address(env["KUMA_VM_IP"])
+              if guest not in ip.IPv4Network("10.0.0.0/24") or guest.packed[-1] in (0,41,44,87,255):
+                  raise SystemExit("Check KUMA_VM_IP")
+          if env["OPERATION"] == "migrate":
+              sources = [ip.IPv4Network(item.strip()) for item in env["KUMA_ALLOWED_SOURCES"].split(",")]
+              if any(n.prefixlen == 0 for n in sources) or not any(ip.IPv4Address("10.0.0.44") in n for n in sources):
+                  raise SystemExit("Allow services and the expected clients only")
+          PY
+          umask 077
+          work=$(mktemp -d)
+          trap 'rm -rf -- "$work"' EXIT
+          python3.12 -m venv "$work/venv"
+          source "$work/venv/bin/activate"
+          pip install -r requirements.txt
+          ansible-galaxy collection install -r requirements-collections.yml
+          printf '%s\n' "${KNOWN_HOSTS:?}" > "$work/hosts"
+          printf '%s\n' "${VAULT_PASSWORD:?}" > "$work/vault"
+          export ANSIBLE_HOST_KEY_CHECKING=True
+          export ANSIBLE_SSH_ARGS="-o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$work/hosts"
+          ansible-playbook playbooks/proxmox_primary/uptimekuma.yml --tags "$OPERATION" --vault-password-file "$work/vault"

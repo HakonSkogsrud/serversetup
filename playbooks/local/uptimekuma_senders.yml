@@ -1,0 +1,36 @@
+---
+# One-time edits to already installed senders. Normal deployments use uptimekuma_base_url.
+- name: Route existing push clients without running jobs or replacing containers
+  hosts: services:immich:nextcloud:pihole-secondary:proxmox:proxmox2:backupserver
+  tags: [never, migrate, rollback, senders]
+  gather_facts: false
+  become: true
+  vars:
+    destination: "{{ hostvars.uptimekuma.kuma_route }}"
+    scripts:
+      services: [couchdb_backup.sh, vaultwarden_backup.sh, docker_auto_update.sh, mount_probe.sh, pihole_health.sh]
+      immich: [immich_backup.sh, docker_auto_update.sh]
+      nextcloud: [nextcloud-backup]
+      pihole-secondary: [internet_monitor.sh]
+      proxmox: [disk_health.sh, create_template_vm.sh, sanoid-push.sh, /usr/bin/syncoid.sh]
+      proxmox2: [disk_health.sh, create_template_vm.sh]
+      backupserver: [disk_health.sh]
+  tasks:
+    - name: Update only the URL prefix and preserve each token
+      ansible.builtin.replace:
+        path: "{{ item if item.startswith('/') else '/usr/local/bin/' ~ item }}"
+        regexp: 'http://(?:{{ vms.services.ip | regex_escape }}|{{ vms.uptimekuma.ip | regex_escape }}):3001/api/push/'
+        replace: "http://{{ destination }}:3001/api/push/"
+        validate: /bin/bash -n %s
+      loop: "{{ scripts[inventory_hostname] }}"
+      diff: false
+      no_log: true
+
+    - name: Stage Nebula Sync for its next scheduled Compose update
+      ansible.builtin.replace:
+        path: "/home/{{ template.user }}/nebula-sync/docker-compose.yml"
+        regexp: 'http://(?:uptime-kuma|{{ vms.services.ip | regex_escape }}|{{ vms.uptimekuma.ip | regex_escape }}):3001/api/push/'
+        replace: "http://{{ destination }}:3001/api/push/"
+      when: inventory_hostname == 'services'
+      diff: false
+      no_log: true
