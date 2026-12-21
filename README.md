@@ -91,7 +91,9 @@ Stateful services (CouchDB, Vaultwarden, UptimeKuma, Syncthing, etc.) follow a c
 
 ## Weekly VM template updates
 
-Every Sunday at 03:00 local time, both Proxmox hosts verify the AlmaLinux cloud image and update packages and kernel modules on a temporary copy. The job replaces the template only after the update succeeds. Existing VMs keep their daily updates. New VMs still check for newer packages at first boot.
+Every Sunday at 03:00 local time, both Proxmox hosts check the upstream AlmaLinux cloud image checksum. The first run after switching back to unmodified images rebuilds each template once. Later runs skip existing templates when the checksum matches. The updater verifies the download and backs up the previous template before replacement.
+
+During initial provisioning, Ansible updates packages, installs kernel modules and reboots the new VM. Allow several extra minutes for this step. Existing VMs keep their daily updates.
 
 ## Secondary Pi-hole
 
