@@ -95,8 +95,6 @@ Both DNS servers use the same Docker Compose role. Before rebuilding the seconda
 
 After deployment, query the secondary IP directly and confirm Nebula Sync completes before maintaining the primary.
 
-See also [retiring centralized logging](plans/remove-log-stack.md).
-
 ## Manual Maintenance Reminders
 
 - Refresh the offline backup drive periodically, then disconnect it and store it offline again. Current manual update flow for the `lacierugged` pool:
@@ -110,7 +108,6 @@ zpool export lacierugged
 
 - Open Uptime Kuma and look for failed or missing heartbeats, especially backup, disk health, mount probe, Pi-hole health, and internet monitoring checks.
 - Review disk health alerts for `proxmox`, `proxmox2`, and `backupserver`; when a host stops reporting cleanly, inspect the journal before it turns into a real failure.
-- After major deploys, host rebuilds, or role changes, run `ansible-playbook playbooks/local/verify_services.yml` to confirm expected services and timers are enabled and active.
 - Check each host’s journal for scheduled update failures.
 - Treat virtiofs or mount-probe incidents as manual investigation and recovery work; the monitoring should tell me something is wrong, but it will not heal the problem for me.
 
