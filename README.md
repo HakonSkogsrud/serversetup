@@ -90,8 +90,6 @@ Stateful services (CouchDB, Vaultwarden, UptimeKuma, Syncthing, etc.) follow a c
 - **Backup:** When `force_recreate=true`, a pre-play runs before any VM changes and copies critical data to `/mnt/storage/smb/<service>/` on the Samba share.
 - **Restore:** `main.yml` checks whether the service's data directory exists on the newly provisioned VM. If missing, it restores from the Samba share before starting the service — making full VM rebuilds non-destructive.
 
-Run **Kuma stability** manually from main to disable the weekly reboot on `services`, install the online backup and test it once. Kuma stays running while a temporary MariaDB container imports the dump for the existing restore process. The test counts toward the seven retained archives. Docker image updates can still restart containers.
-
 ## Manual Maintenance Reminders
 
 - Refresh the offline backup drive periodically, then disconnect it and store it offline again. Current manual update flow for the `lacierugged` pool:
