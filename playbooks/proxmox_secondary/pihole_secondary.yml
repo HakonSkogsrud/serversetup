@@ -29,7 +29,7 @@
     - almalinux_vm_bootstrap
     - scheduled_update
     - scheduled_reboot
-    - pihole_docker
+    - pihole_podman
     - internet_monitor
 
 - name: Restore secondary host power-saving mode

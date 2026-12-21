@@ -26,7 +26,7 @@ My homelab uses a strict GitOps principle where a single GitHub repository is th
 
 ### Network & Services
 
-**Tailscale** provides a secure mesh backbone. Remote HTTPS access flows through **Tailscale Serve** on the subnet-router, which proxies into **Caddy** (running on the services VM) as a reverse proxy, routing requests to the appropriate internal service (CouchDB, Vaultwarden, etc.). Primary and secondary Pi-hole containers running under Docker Compose provide content filtering and DNS resolution for the entire network via the gateway.
+**Tailscale** provides a secure mesh backbone. Remote HTTPS access flows through **Tailscale Serve** on the subnet-router, which proxies into **Caddy** (running on the services VM) as a reverse proxy, routing requests to the appropriate internal service (CouchDB, Vaultwarden, etc.). Primary and secondary Pi-hole containers provide content filtering and DNS resolution for the entire network via the gateway.
 
 - **Key VMs:** **`github-runner`** (CI/CD), **`samba`** (File server/backup ingestion), **`immich`** (Photos/Video), **`nextcloud`** (personal files, calendar, contacts, and notes pilot), and **`services`** (Docker host for Syncthing, CouchDB, Vaultwarden, Nebula, UptimeKuma, **Caddy**).
 - **`immich`** and **`samba`** are intentionally kept on dedicated VMs. Immich is a large, complex service with its own heavy stack (ML workers, database, Redis); isolating it means photo access is unaffected when the `services` VM is being rebuilt or experimented with. Samba is the ingestion point for photos and files from phones and cameras — it needs to stay available around the clock so no transfers are lost during maintenance.
@@ -89,9 +89,9 @@ Stateful services (CouchDB, Vaultwarden, UptimeKuma, Syncthing, etc.) follow a c
 - **Backup:** When `force_recreate=true`, a pre-play runs before any VM changes and copies critical data to `/mnt/storage/smb/<service>/` on the Samba share.
 - **Restore:** `main.yml` checks whether the service's data directory exists on the newly provisioned VM. If missing, it restores from the Samba share before starting the service — making full VM rebuilds non-destructive.
 
-## Secondary Pi-hole migration
+## Secondary Pi-hole
 
-Both DNS servers use the same Docker Compose role. Before rebuilding the secondary VM, confirm primary DNS works and export any secondary-only settings. The deployment workflow recreates the VM. For an in-place migration, back up `etc-pihole`, bring down the old Podman Compose project as root and remove the unused Podman packages before applying the playbook. Both runtimes use the same data directory and host ports.
+Primary Pi-hole uses Docker Compose. Secondary Pi-hole uses Podman Compose because the MacBook CPU cannot run the EL10 Docker packages. Before rebuilding the secondary VM, confirm primary DNS works and export any secondary-only settings.
 
 After deployment, query the secondary IP directly and confirm Nebula Sync completes before maintaining the primary.
 
@@ -131,6 +131,7 @@ zpool export lacierugged
 | [mount_probe](roles/mount_probe/) | | systemd | Probes mount responsiveness and captures diagnostics when access starts timing out |
 | [nebula_sync](roles/nebula_sync/) | <img src="https://img.shields.io/badge/Pi--hole-96060C?style=flat&logo=pihole&logoColor=white" alt="Pi-hole" height="20"/> | Docker | Syncs Pi-hole gravity and DNS config across multiple instances |
 | [pihole_docker](roles/pihole_docker/) | <img src="https://img.shields.io/badge/Pi--hole-96060C?style=flat&logo=pihole&logoColor=white" alt="Pi-hole" height="20"/> | Docker | DNS ad blocker and network-wide content filter |
+| [pihole_podman](roles/pihole_podman/) | | Podman | Secondary Pi-hole DNS server on Proxmox2 |
 | [pihole_health](roles/pihole_health/) | <img src="https://img.shields.io/badge/Pi--hole-96060C?style=flat&logo=pihole&logoColor=white" alt="Pi-hole" height="20"/> | systemd | Monitors Pi-hole health via DNS queries and pushes to UptimeKuma |
 | [proxmox_config](roles/proxmox_config/) | <img src="https://img.shields.io/badge/Proxmox-E57000?style=flat&logo=proxmox&logoColor=white" alt="Proxmox" height="20"/> | systemd | Configures ZFS encrypted dataset auto-mount service on Proxmox hosts |
 | [samba](roles/samba/) | <img src="https://img.shields.io/badge/Samba-B10000?style=flat&logo=samba&logoColor=white" alt="Samba" height="20"/> | Samba | File sharing server with macOS Time Machine compatibility |
@@ -161,7 +162,7 @@ zpool export lacierugged
 | github-runner | `github-runner.service`, `firewalld.service` |
 | subnet-router | `tailscaled.service`, `firewalld.service` |
 | subnet-router-secondary | `tailscaled.service`, `firewalld.service` |
-| pihole-secondary | `docker.service` |
+| pihole-secondary | `podman-restart.service` |
 | backupserver | `tailscaled.service` |
 
 ### Timer Schedules
