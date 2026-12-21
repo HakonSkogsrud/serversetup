@@ -1,4 +1,14 @@
 ---
+- name: Install virt-customize for offline template updates
+  ansible.builtin.apt:
+    name:
+      - guestfs-tools
+      - libguestfs-xfs
+      - dhcpcd-base
+    state: present
+    install_recommends: false
+    fail_on_autoremove: true
+
 - name: Ensure the download directory exists
   ansible.builtin.file:
     path: "{{ create_template_vm_image_download_path }}"

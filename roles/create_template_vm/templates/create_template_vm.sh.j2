@@ -1,8 +1,7 @@
 #!/bin/bash
 #
 # AlmaLinux Cloud Template VM Updater
-# Downloads the latest AlmaLinux 10 cloud images (if their checksums
-# differ), destroys the corresponding existing template VMs, and recreates them.
+# Refresh packages weekly on a verified copy before replacing the template.
 # Logs to systemd journal.
 # This script is managed by Ansible.
 
@@ -41,20 +40,6 @@ get_remote_checksum() {
     echo "$checksum"
 }
 
-get_cached_checksum() {
-    if [[ -f "$CHECKSUM_CACHE_FILE" ]]; then
-        cat "$CHECKSUM_CACHE_FILE"
-    else
-        echo ""
-    fi
-}
-
-save_checksum() {
-    local checksum="$1"
-    printf '%s\n' "$checksum" > "${CHECKSUM_CACHE_FILE}.tmp" &&
-        mv -f "${CHECKSUM_CACHE_FILE}.tmp" "$CHECKSUM_CACHE_FILE"
-}
-
 download_image() {
     logger -t "$SCRIPT_NAME" -p user.info "Downloading AlmaLinux Cloud image from ${IMAGE_URL}"
     mkdir -p "$IMAGE_DOWNLOAD_PATH"
@@ -76,7 +61,7 @@ verify_download() {
     actual_checksum=$(sha256sum "$IMAGE_FILE" | awk '{print $1}')
 
     if [[ "$actual_checksum" != "$expected_checksum" ]]; then
-        logger -t "$SCRIPT_NAME" -p user.err "Checksum verification failed! Expected: ${expected_checksum}, Got: ${actual_checksum}"
+        logger -t "$SCRIPT_NAME" -p user.warning "Image checksum mismatch. Expected: ${expected_checksum}, Got: ${actual_checksum}"
         return 1
     fi
 
@@ -156,8 +141,7 @@ backup_template() {
 
 restore_template() {
     logger -t "$SCRIPT_NAME" -p user.warning "Restoring template VM ${VMID} from ${ROLLBACK_ARCHIVE}"
-    rm -f "$CHECKSUM_CACHE_FILE" &&
-        destroy_existing_template &&
+    destroy_existing_template &&
         qmrestore "$ROLLBACK_ARCHIVE" "$VMID" --storage "$STORAGE" &&
         rm -f "$ROLLBACK_ARCHIVE"
 }
@@ -169,7 +153,6 @@ update_template() {
     IMAGE_URL="$4"
     IMAGE_FILENAME="$5"
     CHECKSUM_URL="$6"
-    CHECKSUM_CACHE_FILE="$7"
     IMAGE_FILE="${IMAGE_DOWNLOAD_PATH}/${IMAGE_FILENAME}"
     ROLLBACK_ARCHIVE="${IMAGE_DOWNLOAD_PATH}/.template-${VMID}-rollback.vma.zst"
 
@@ -195,19 +178,20 @@ update_template() {
         return 1
     fi
 
-    local cached_checksum
-    cached_checksum=$(get_cached_checksum)
-    if [[ "$remote_checksum" == "$cached_checksum" ]] && qm status "$VMID" &>/dev/null; then
-        logger -t "$SCRIPT_NAME" -p user.info "AlmaLinux ${version} checksum matches - no update needed"
-        return 0
+    # A matching checksum saves the download, never the weekly package refresh.
+    if [[ ! -f "$IMAGE_FILE" ]] || ! verify_download "$remote_checksum"; then
+        download_image && verify_download "$remote_checksum" || return 1
     fi
 
-    logger -t "$SCRIPT_NAME" -p user.info "AlmaLinux ${version} checksum changed - updating template"
-    download_image || return 1
-    if ! verify_download "$remote_checksum"; then
-        rm -f "$IMAGE_FILE"
+    local base_image="$IMAGE_FILE"
+    IMAGE_FILE="$workdir/$IMAGE_FILENAME"
+    cp --reflink=auto --sparse=always "$base_image" "$IMAGE_FILE" || return 1
+    logger -t "$SCRIPT_NAME" -p user.info "Updating AlmaLinux packages for template $VMID"
+    # Leave time for backup and import before Proxmox2 reboots at 04:00.
+    timeout -k 1m 35m virt-customize --format qcow2 -a "$IMAGE_FILE" --network \
+        --run-command 'dnf -y --refresh upgrade && dnf -y install kernel kernel-modules kernel-modules-extra && dnf clean all' ||
         return 1
-    fi
+
     if [[ -n "$config" ]]; then
         backup_template || return 1
         if ! destroy_existing_template; then
@@ -215,7 +199,7 @@ update_template() {
             return 1
         fi
     fi
-    if ! create_template_vm || ! save_checksum "$remote_checksum"; then
+    if ! create_template_vm; then
         if [[ -f "$ROLLBACK_ARCHIVE" ]]; then
             restore_template
         else
@@ -232,6 +216,8 @@ update_template() {
 umask 077
 exec 9>/run/lock/create-template-vm.lock
 flock -n 9 || exit 1
+workdir=$(mktemp -d "$IMAGE_DOWNLOAD_PATH/.weekly-XXXXXXXX") || exit 1
+trap 'rm -rf -- "$workdir"' EXIT
 
 logger -t "$SCRIPT_NAME" -p user.info "Starting AlmaLinux Cloud template updates"
 
@@ -242,8 +228,7 @@ update_template \
     "{{ alma_template.name }}" \
     "{{ alma_template.image_url }}" \
     "{{ alma_template.image_filename }}" \
-    "{{ alma_template.checksum_url }}" \
-    "{{ alma_template.checksum_cache_file }}" || exit 1
+    "{{ alma_template.checksum_url }}" || exit 1
 {% endfor %}
 
 logger -t "$SCRIPT_NAME" -p user.info "All AlmaLinux Cloud template updates completed successfully"
