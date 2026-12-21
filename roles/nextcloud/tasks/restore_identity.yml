@@ -1,16 +1,4 @@
 ---
-- name: Mount persistent storage before Tailscale starts
-  ansible.builtin.import_role:
-    name: mount_virtiofs
-  vars:
-    mount_virtiofs_tag: "{{ virtiofs_tags.nextcloud }}"
-    mount_virtiofs_path: "{{ nextcloud_storage_path }}"
-
-- name: Check for a saved Nextcloud identity
-  ansible.builtin.stat:
-    path: "{{ nextcloud_storage_path }}/identity"
-  register: nextcloud_saved_identity
-
 - name: Check for existing local Tailscale state
   ansible.builtin.stat:
     path: /var/lib/tailscale/tailscaled.state
@@ -18,15 +6,10 @@
   register: nextcloud_local_identity
 
 - name: Restore identity before the initial bootstrap reboot
-  when: nextcloud_saved_identity.stat.exists and not nextcloud_local_identity.stat.exists
+  when: not nextcloud_local_identity.stat.exists
   block:
     - name: Refuse to replace the machine ID after initial bootstrap
       ansible.builtin.command: "test ! -e {{ almalinux_vm_bootstrap_marker }}"
-      changed_when: false
-
-    - name: Require both saved identity files
-      ansible.builtin.command: "test -s {{ nextcloud_storage_path }}/identity/{{ item }}"
-      loop: [machine-id, tailscaled.state]
       changed_when: false
 
     - name: Create private Tailscale directory
@@ -39,14 +22,13 @@
 
     - name: Restore the machine ID and Tailscale registration
       ansible.builtin.copy:
-        remote_src: true
-        src: "{{ nextcloud_storage_path }}/identity/{{ item.path | basename }}"
+        src: "{{ playbook_dir }}/../../roles/nextcloud/files/{{ inventory_hostname }}.{{ item.ext }}"
         dest: "{{ item.path }}"
         owner: root
         group: root
         mode: "{{ item.mode }}"
       loop:
-        - { path: /etc/machine-id, mode: "0444" }
-        - { path: /var/lib/tailscale/tailscaled.state, mode: "0600" }
+        - { ext: machine-id, path: /etc/machine-id, mode: "0444" }
+        - { ext: state, path: /var/lib/tailscale/tailscaled.state, mode: "0600" }
       no_log: true
       diff: false
