@@ -1,4 +1,4 @@
-name: Deploy to Homelab
+name: Deploy Homelab and Force Recreate Selected VMs
 on:
   workflow_dispatch:
 
