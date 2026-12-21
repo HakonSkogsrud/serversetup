@@ -12,4 +12,5 @@
   ansible.builtin.include_tasks: uptimekuma.yml
 
 - name: setup uptimekuma backup
-  ansible.builtin.include_tasks: uptimekuma_backup.yml
+  ansible.builtin.import_tasks: uptimekuma_backup.yml
+  tags: [kuma_stability]
