@@ -8,6 +8,7 @@
       ansible.builtin.stat:
         path: /usr/local/bin/immich_backup.sh
       register: immich_backup_script
+      failed_when: not immich_backup_script.stat.exists
       when: force_recreate | default(false) | bool
 
     - name: Run immich backup script
