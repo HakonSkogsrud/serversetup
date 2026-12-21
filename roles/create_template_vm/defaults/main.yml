@@ -13,7 +13,6 @@ create_template_vm_templates:
     image_url: "https://raw.repo.almalinux.org/almalinux/10/cloud/{{ create_template_vm_alma10_arch }}/images/AlmaLinux-10-GenericCloud-latest.{{ create_template_vm_alma10_arch }}.qcow2"
     image_filename: "AlmaLinux-10-GenericCloud-latest.{{ create_template_vm_alma10_arch }}.qcow2"
     checksum_url: "https://raw.repo.almalinux.org/almalinux/10/cloud/{{ create_template_vm_alma10_arch }}/images/CHECKSUM"
-    checksum_cache_file: "{{ create_template_vm_image_download_path }}/.alma_10_{{ create_template_vm_alma10_arch }}_checksum_cache"
 
 # Path where to store the downloaded image on the Proxmox host
 create_template_vm_image_download_path: "/var/lib/vz/template/cache"

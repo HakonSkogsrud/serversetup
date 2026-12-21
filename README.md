@@ -89,6 +89,10 @@ Stateful services (CouchDB, Vaultwarden, UptimeKuma, Syncthing, etc.) follow a c
 - **Backup:** When `force_recreate=true`, a pre-play runs before any VM changes and copies critical data to `/mnt/storage/smb/<service>/` on the Samba share.
 - **Restore:** `main.yml` checks whether the service's data directory exists on the newly provisioned VM. If missing, it restores from the Samba share before starting the service — making full VM rebuilds non-destructive.
 
+## Weekly VM template updates
+
+Every Sunday at 03:00 local time, both Proxmox hosts verify the AlmaLinux cloud image and update packages and kernel modules on a temporary copy. The job replaces the template only after the update succeeds. Existing VMs keep their daily updates. New VMs still check for newer packages at first boot.
+
 ## Secondary Pi-hole
 
 Primary Pi-hole uses Docker Compose. Secondary Pi-hole uses Podman Compose because the MacBook CPU cannot run the EL10 Docker packages. Before rebuilding the secondary VM, confirm primary DNS works and export any secondary-only settings.
