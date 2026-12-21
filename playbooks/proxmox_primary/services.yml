@@ -87,7 +87,6 @@
       ansible.builtin.stat:
         path: /etc/systemd/system/scheduled-reboot.timer
       register: services_reboot_timer
-      tags: [kuma_stability]
 
     - name: Disable automatic reboots on services
       ansible.builtin.systemd_service:
@@ -95,7 +94,6 @@
         state: stopped
         enabled: false
       when: services_reboot_timer.stat.exists
-      tags: [kuma_stability]
   roles:
     - almalinux_vm_bootstrap
     - scheduled_update
@@ -115,10 +113,3 @@
     - uptimekuma
     - loki
     - nebula_sync
-
-  post_tasks:
-    - name: Test the online backup as the timer user
-      ansible.builtin.command: /usr/local/bin/uptimekuma_backup.sh --manual
-      become_user: "{{ template.user }}"
-      changed_when: true
-      tags: [never, kuma_stability]

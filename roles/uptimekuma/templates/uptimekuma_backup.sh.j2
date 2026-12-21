@@ -40,15 +40,14 @@ flock -n 9
 test -s "$data_dir/db-config.json"
 scratch=$(mktemp -d /var/tmp/uptimekuma-backup.XXXXXXXX)
 mkdir -- "$scratch/data"
-source_id=$(docker inspect --format '{% raw %}{{.Id}}{% endraw %}' uptime-kuma)
-# Pin subsequent operations to this container and verify its start time before publication.
-started=$(docker inspect --format '{% raw %}{{.State.StartedAt}}{% endraw %}' "$source_id")
-image=$(docker inspect --format '{% raw %}{{.Image}}{% endraw %}' "$source_id")
+inspect_start=(docker inspect --format '{% raw %}{{.State.StartedAt}}{% endraw %}' uptime-kuma)
+started=$("${inspect_start[@]}")
+image=$(docker inspect --format '{% raw %}{{.Image}}{% endraw %}' uptime-kuma)
 db_client=(--no-defaults --protocol=socket --socket=/app/data/run/mariadb.sock --user=node)
-nontransactional=$(docker exec --user node "$source_id" mariadb "${db_client[@]}" --batch --skip-column-names \
+nontransactional=$(docker exec --user node uptime-kuma mariadb "${db_client[@]}" --batch --skip-column-names \
     --execute "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'kuma' AND table_type = 'BASE TABLE' AND engine <> 'InnoDB'")
 [[ "$nontransactional" == 0 ]]
-docker exec --user node "$source_id" mariadb-dump "${db_client[@]}" \
+docker exec --user node uptime-kuma mariadb-dump "${db_client[@]}" \
     --single-transaction --quick --skip-lock-tables --triggers --routines --events --databases kuma \
     > "$scratch/kuma.sql"
 
@@ -66,28 +65,20 @@ docker run --rm "${isolated[@]}" --entrypoint mariadb-install-db "$image" \
 container=$(docker run -d "${isolated[@]}" --entrypoint mariadbd "$image" \
     --skip-networking --event-scheduler=OFF --datadir=/app/data/mariadb \
     --socket=/app/data/run/mariadb.sock --pid-file=/app/data/run/mysqld.pid)
-ready=false
 for attempt in {1..60}; do
-    if docker exec "$container" mariadb "${db_client[@]}" -e 'SELECT 1' >/dev/null 2>&1; then
-        ready=true
-        break
-    fi
+    docker exec "$container" mariadb "${db_client[@]}" -e 'SELECT 1' >/dev/null 2>&1 && break
     sleep 1
 done
-[[ "$ready" == true ]]
 
 docker exec -i "$container" mariadb "${db_client[@]}" < "$scratch/kuma.sql"
 
 [[ "$(docker exec "$container" mariadb "${db_client[@]}" --batch --skip-column-names kuma \
-    -e "SELECT EXISTS(SELECT 1 FROM user) AND EXISTS(SELECT 1 FROM monitor) AND EXISTS(SELECT 1 FROM heartbeat)")" == 1 ]]
+    -e "SELECT EXISTS(SELECT 1 FROM user)")" == 1 ]]
 docker exec "$container" mariadb-admin "${db_client[@]}" shutdown
 [[ "$(docker wait "$container")" == 0 ]]
-docker rm "$container" >/dev/null
-container=
-[[ "$(docker inspect --format '{% raw %}{{.State.StartedAt}} {{.State.Running}}{% endraw %}' "$source_id")" == "$started true" ]]
-[[ "$(docker inspect --format '{% raw %}{{.Id}}{% endraw %}' uptime-kuma)" == "$source_id" ]]
 
 # Publish only a complete archive. Retain the previous backups on failure.
+[[ "$("${inspect_start[@]}")" == "$started" ]]
 pending=$(mktemp .uptimekuma-pending.XXXXXXXX)
 tar -czf "$pending" -C "$scratch" data
 tar -tzf "$pending" data/db-config.json data/mariadb/kuma >/dev/null

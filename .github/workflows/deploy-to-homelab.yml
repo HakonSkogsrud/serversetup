@@ -2,8 +2,6 @@ name: Deploy to Homelab
 on:
   workflow_dispatch:
 
-concurrency: homelab-deployment
-
 jobs:
   deploy:
     runs-on: self-hosted
