@@ -189,7 +189,8 @@ update_template() {
     logger -t "$SCRIPT_NAME" -p user.info "Updating AlmaLinux packages for template $VMID"
     # Leave time for backup and import before Proxmox2 reboots at 04:00.
     timeout -k 1m 35m virt-customize --format qcow2 -a "$IMAGE_FILE" --network \
-        --run-command 'dnf -y --refresh upgrade && dnf -y install kernel kernel-modules kernel-modules-extra && dnf clean all' ||
+        --run-command 'dnf -y --refresh upgrade && dnf -y install kernel kernel-modules kernel-modules-extra && dnf clean all' \
+        --truncate /etc/machine-id ||
         return 1
 
     if [[ -n "$config" ]]; then
