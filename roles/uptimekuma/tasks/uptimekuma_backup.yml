@@ -12,8 +12,10 @@
     src: uptimekuma_backup.sh.j2
     dest: "/usr/local/bin/{{ uptimekuma_script_name }}.sh"
     owner: root
-    group: root
-    mode: "0755"
+    group: "{{ template.user }}"
+    mode: "0750"
+    validate: /bin/bash -n %s
+  no_log: true
 
 - name: copy systemd service unit
   ansible.builtin.template:

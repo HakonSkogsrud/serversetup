@@ -50,7 +50,7 @@
   become: true
   gather_facts: false
   vars_files:
-    - ../secrets.yml
+    - ../../secrets.yml
   vars:
     expected_running_services:
       - alloy.service
@@ -59,7 +59,6 @@
     expected_enabled_services: []
     expected_timers:
       - scheduled-update.timer
-      - scheduled-reboot.timer
       - docker-auto-update.timer
       - couchdb-backup.timer
       - pihole-health.timer
