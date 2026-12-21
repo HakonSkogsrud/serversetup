@@ -1,0 +1,90 @@
+name: Update Homelab in Place
+on:
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: self-hosted
+    env:
+      ANSIBLE_CONFIG: ./ansible.cfg
+      ANSIBLE_HOST_KEY_CHECKING: "False"
+      ANSIBLE_SSH_ARGS: "-o ControlMaster=auto -o ControlPersist=60s -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no"
+      ANSIBLE_FORCE_COLOR: "true"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Clean previous run artifacts
+        run: |
+          rm -rf ~/.ansible/collections/ansible_collections/{community,ansible}
+          rm -rf ~/.ansible/tmp/*
+          rm -rf /tmp/ansible-*
+          # Kill any hanging ansible-galaxy processes
+          pkill -9 -f ansible-galaxy || true
+
+
+      - name: Install Python dependencies
+        run: pip3.12 install -r requirements.txt
+
+      - name: Install Ansible Collections
+        run: |
+          ansible-galaxy collection install -r requirements-collections.yml --force
+        timeout-minutes: 5
+
+      - name: Setup SSH Agent
+        uses: webfactory/ssh-agent@v0.9.0
+        with:
+          ssh-private-key: ${{ secrets.SSH_PRIVATE_KEY }}
+
+      - name: "[Proxmox Primary] Proxmox"
+        run: ansible-playbook playbooks/proxmox_primary/proxmox.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: "[Proxmox Primary] Samba"
+        run: ansible-playbook playbooks/proxmox_primary/samba.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: "[Proxmox Primary] Subnet Router"
+        run: ansible-playbook playbooks/proxmox_primary/subnet_router.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: "[Proxmox Primary] Services"
+        run: ansible-playbook playbooks/proxmox_primary/services.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: "[Proxmox Primary] Nextcloud"
+        run: ansible-playbook playbooks/proxmox_primary/nextcloud.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: "[Proxmox Primary] Immich"
+        run: ansible-playbook playbooks/proxmox_primary/immich.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: "[Proxmox Secondary] Proxmox2"
+        run: ansible-playbook playbooks/proxmox_secondary/proxmox2.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: "[Proxmox Secondary] Pihole Secondary"
+        run: ansible-playbook playbooks/proxmox_secondary/pihole_secondary.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: "[Proxmox Secondary] Subnet Router Secondary"
+        run: ansible-playbook playbooks/proxmox_secondary/subnet_router_secondary.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: "[Backupserver] Backupserver"
+        run: ansible-playbook playbooks/backupserver/backupserver.yml --vault-password-file <(echo "${{ secrets.ANSIBLE_VAULT_PASSWORD }}")
+
+      - name: Notify success via Pushover
+        if: success()
+        run: |
+          curl -s -X POST https://api.pushover.net/1/messages.json \
+            -F "token=${{ secrets.PUSHOVER_APP_TOKEN }}" \
+            -F "user=${{ secrets.PUSHOVER_USER_TOKEN }}" \
+            -F "title=Ansible Deployment Success" \
+            -F "message=Successfully deployed playbooks to homelab!" \
+            -F "priority=0" \
+            -F "sound=bugle"
+
+      - name: Notify failure via Pushover
+        if: failure()
+        run: |
+          curl -s -X POST https://api.pushover.net/1/messages.json \
+            -F "token=${{ secrets.PUSHOVER_APP_TOKEN }}" \
+            -F "user=${{ secrets.PUSHOVER_USER_TOKEN }}" \
+            -F "title=Ansible Deployment Failed" \
+            -F "message=Deployment failed. Check GitHub Actions logs for details." \
+            -F "priority=0" \
+            -F "sound=siren"
