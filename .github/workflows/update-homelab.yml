@@ -73,7 +73,7 @@ jobs:
           curl -s -X POST https://api.pushover.net/1/messages.json \
             -F "token=${{ secrets.PUSHOVER_APP_TOKEN }}" \
             -F "user=${{ secrets.PUSHOVER_USER_TOKEN }}" \
-            -F "title=Ansible Deployment Success" \
+            -F "title=Success: $GITHUB_WORKFLOW" \
             -F "message=Successfully deployed playbooks to homelab!" \
             -F "priority=0" \
             -F "sound=bugle"
@@ -84,7 +84,7 @@ jobs:
           curl -s -X POST https://api.pushover.net/1/messages.json \
             -F "token=${{ secrets.PUSHOVER_APP_TOKEN }}" \
             -F "user=${{ secrets.PUSHOVER_USER_TOKEN }}" \
-            -F "title=Ansible Deployment Failed" \
+            -F "title=Failed: $GITHUB_WORKFLOW" \
             -F "message=Deployment failed. Check GitHub Actions logs for details." \
             -F "priority=0" \
             -F "sound=siren"
