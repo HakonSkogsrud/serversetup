@@ -56,6 +56,8 @@ fi
 logger -t "$SCRIPT_NAME" -p user.info "Starting Syncoid backup"
 logger -t "$SCRIPT_NAME" -p user.info "Checking for pools: ${POSSIBLE_POOLS[*]}"
 
+# Either pool can satisfy a run when the drives are rotated.
+completed_pools=()
 for current_pool in "${POSSIBLE_POOLS[@]}"; do
     logger -t "$SCRIPT_NAME" -p user.info "Checking pool '$current_pool'"
 
@@ -75,10 +77,11 @@ for current_pool in "${POSSIBLE_POOLS[@]}"; do
 
         logger -t "$SCRIPT_NAME" -p user.info "Loading ZFS key for pool '$current_pool'"
         if ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZFS load-key -r $current_pool" &>/dev/null; then
-            logger -t "$SCRIPT_NAME" -p user.err "Failed to load ZFS key for '$current_pool'"
-            exit 1
+            logger -t "$SCRIPT_NAME" -p user.err "Failed to load ZFS key for '$current_pool', skipping"
+            continue
         fi
 
+        pool_complete=true
         for current_dataset in "${DATASETS_TO_BACKUP[@]}"; do
             logger -t "$SCRIPT_NAME" -p user.info "Backing up dataset '$current_dataset' to '$current_pool'"
 
@@ -86,7 +89,7 @@ for current_pool in "${POSSIBLE_POOLS[@]}"; do
                 logger -t "$SCRIPT_NAME" -p user.info "Backup of '$current_dataset' to '$current_pool' completed"
             else
                 logger -t "$SCRIPT_NAME" -p user.err "Backup of '$current_dataset' to '$current_pool' failed"
-                exit 1
+                pool_complete=false
             fi
         done
 
@@ -97,13 +100,21 @@ for current_pool in "${POSSIBLE_POOLS[@]}"; do
             logger -t "$SCRIPT_NAME" -p user.warning "Failed to export pool '$current_pool'"
         fi
 
-        logger -t "$SCRIPT_NAME" -p user.info "Successfully processed pool '$current_pool'"
+        if "$pool_complete"; then
+            completed_pools+=("$current_pool")
+            logger -t "$SCRIPT_NAME" -p user.info "All datasets replicated to '$current_pool'"
+        fi
     else
         logger -t "$SCRIPT_NAME" -p user.warning "Pool '$current_pool' is not ONLINE, skipping"
     fi
 done
 
-logger -t "$SCRIPT_NAME" -p user.info "Syncoid backup completed successfully"
+if [ -z "${completed_pools[0]}" ]; then
+    logger -t "$SCRIPT_NAME" -p user.err "Syncoid backup failed: no pool received all configured datasets"
+    exit 1
+fi
+
+logger -t "$SCRIPT_NAME" -p user.info "Syncoid backup completed successfully on: ${completed_pools[*]}"
 
 # Push to UptimeKuma
 HTTP_STATUS=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ syncoid_uptimekuma_push_url }}")
