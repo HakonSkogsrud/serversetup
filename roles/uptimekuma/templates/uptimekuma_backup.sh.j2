@@ -88,5 +88,6 @@ pending=
 archives=(uptimekuma_*.tar.gz)
 {% raw %}if (( ${#archives[@]} > 7 )); then
     rm -- "${archives[@]:0:${#archives[@]}-7}"
-fi{% endraw %}
+fi
+{% endraw %}
 echo "Uptime Kuma backup published at $backup_dir/$archive"
