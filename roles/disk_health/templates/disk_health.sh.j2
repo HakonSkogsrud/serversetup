@@ -1,4 +1,6 @@
 #!/bin/bash
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 #
 # Checks SMART health of configured drives and pushes to Uptime Kuma on success.
 # Logs failures to systemd journal.
@@ -39,20 +41,6 @@ log_debug() {
     logger -t "$SCRIPT_NAME" -p user.info "$1"
 }
 
-push_uptimekuma() {
-    local http_status
-    local curl_exit_code
-
-    http_status=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "$PUSH_URL")
-    curl_exit_code=$?
-
-    if [ "$curl_exit_code" -eq 0 ]; then
-        log_info "DISK_HEALTH_PUSH_OK - HTTP status $http_status"
-    else
-        log_err "DISK_HEALTH_PUSH_FAILED - curl exit code $curl_exit_code HTTP status $http_status"
-    fi
-}
-
 record_failure() {
     local drive="$1"
     local reason="$2"
@@ -74,18 +62,24 @@ check_drive() {
     # Get SMART overall health
     local health_output
     local health_line
-    health_output=$(smartctl -H "$drive" 2>&1)
+    if ! health_output=$(smartctl -H "$drive" 2>&1); then
+        record_failure "$drive" "SMART health command failed"
+        return
+    fi
     health_line=$(echo "$health_output" | grep -Ei "SMART overall-health|SMART Health Status|PASSED|OK" | head -1)
     log_debug "DISK_HEALTH_RAW - drive=$drive health_line=${health_line:-unavailable}"
 
-    if ! echo "$health_output" | grep -qi "PASSED\|OK"; then
+    if ! echo "$health_output" | grep -Eqi 'SMART (overall-health.*result|Health Status):[[:space:]]*(PASSED|OK)([[:space:]]|$)'; then
         record_failure "$drive" "SMART overall health check failed"
         return
     fi
 
     # Detect drive type
     local info_output
-    info_output=$(smartctl -i "$drive" 2>&1)
+    if ! info_output=$(smartctl -i "$drive" 2>&1); then
+        record_failure "$drive" "SMART device information unavailable"
+        return
+    fi
 
     if echo "$drive" | grep -q "nvme"; then
         drive_type="nvme"
@@ -102,13 +96,28 @@ check_drive() {
     fi
 }
 
+require_metrics() {
+    # Bash indirect expansion reads each named metric from the caller.
+    local drive=$1 metric
+    shift
+    for metric in "$@"; do
+        if ! [[ ${!metric} =~ ^[0-9]+$ ]]; then
+            record_failure "$drive" "missing or invalid SMART metric: $metric"
+            return 1
+        fi
+    done
+}
+
 check_nvme() {
     local drive="$1"
     local smart_output
     local pct_line
     local spare_line
     local temp_line
-    smart_output=$(smartctl -A "$drive" 2>&1)
+    if ! smart_output=$(smartctl -A "$drive" 2>&1); then
+        record_failure "$drive" "SMART attributes unavailable"
+        return
+    fi
 
     # Percentage Used
     local pct_used
@@ -125,6 +134,7 @@ check_nvme() {
     temp_line=$(echo "$smart_output" | grep -i "^Temperature:" | head -1)
     temp=$(echo "$temp_line" | awk '{print $2}')
 
+    require_metrics "$drive" pct_used spare temp || return
     log_debug "DISK_HEALTH_RAW - drive=$drive pct_line=${pct_line:-unavailable} parsed_pct_used=${pct_used:-unavailable}"
     log_debug "DISK_HEALTH_RAW - drive=$drive spare_line=${spare_line:-unavailable} parsed_spare=${spare:-unavailable}"
     log_debug "DISK_HEALTH_RAW - drive=$drive temp_line=${temp_line:-unavailable} parsed_temp=${temp:-unavailable}"
@@ -147,7 +157,10 @@ check_sata_ssd() {
     local smart_output
     local reallocated_line
     local temp_line
-    smart_output=$(smartctl -A "$drive" 2>&1)
+    if ! smart_output=$(smartctl -A "$drive" 2>&1); then
+        record_failure "$drive" "SMART attributes unavailable"
+        return
+    fi
 
     # Reallocated Sector Count
     local reallocated
@@ -159,6 +172,7 @@ check_sata_ssd() {
     temp_line=$(echo "$smart_output" | grep -i "Temperature_Celsius\|Airflow_Temperature" | head -1)
     temp=$(echo "$temp_line" | awk '{print $10}')
 
+    require_metrics "$drive" reallocated temp || return
     log_debug "DISK_HEALTH_RAW - drive=$drive reallocated_line=${reallocated_line:-unavailable} parsed_reallocated=${reallocated:-unavailable}"
     log_debug "DISK_HEALTH_RAW - drive=$drive temp_line=${temp_line:-unavailable} parsed_temp=${temp:-unavailable}"
 
@@ -177,7 +191,10 @@ check_sata_hdd() {
     local reallocated_line
     local pending_line
     local temp_line
-    smart_output=$(smartctl -A "$drive" 2>&1)
+    if ! smart_output=$(smartctl -A "$drive" 2>&1); then
+        record_failure "$drive" "SMART attributes unavailable"
+        return
+    fi
 
     # Reallocated Sector Count
     local reallocated
@@ -194,6 +211,7 @@ check_sata_hdd() {
     temp_line=$(echo "$smart_output" | grep -i "Temperature_Celsius\|Airflow_Temperature" | head -1)
     temp=$(echo "$temp_line" | awk '{print $10}')
 
+    require_metrics "$drive" reallocated pending temp || return
     log_debug "DISK_HEALTH_RAW - drive=$drive reallocated_line=${reallocated_line:-unavailable} parsed_reallocated=${reallocated:-unavailable}"
     log_debug "DISK_HEALTH_RAW - drive=$drive pending_line=${pending_line:-unavailable} parsed_pending=${pending:-unavailable}"
     log_debug "DISK_HEALTH_RAW - drive=$drive temp_line=${temp_line:-unavailable} parsed_temp=${temp:-unavailable}"
@@ -226,9 +244,8 @@ done
 if [ "$FAILED" -eq 0 ]; then
     log_info "DISK_HEALTH_OK - all ${DRIVE_COUNT} drive(s) healthy"
 
-    if [ -n "$PUSH_URL" ]; then
-        push_uptimekuma
-    fi
+    kuma_push "$PUSH_URL"
 else
     log_err "DISK_HEALTH_DEGRADED - failures: ${FAIL_MESSAGES}"
+    exit 1
 fi

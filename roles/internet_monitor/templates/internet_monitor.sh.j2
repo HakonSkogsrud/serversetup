@@ -1,4 +1,6 @@
 #!/bin/bash
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 #
 # Monitors internet connectivity by pinging external targets.
 # Logs outages and recovery to systemd journal.
@@ -52,10 +54,5 @@ fi
 # Save current state
 echo "$CURRENT_STATE" > "$STATE_FILE"
 
-# Push to UptimeKuma on successful connectivity check
-if [ "$CURRENT_STATE" = "UP" ]; then
-    HTTP_STATUS=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ internet_monitor_uptimekuma_push_url }}")
-    if [ "$HTTP_STATUS" -ne 200 ]; then
-        logger -t "$SCRIPT_NAME" -p user.warning "UptimeKuma push failed (HTTP $HTTP_STATUS)"
-    fi
-fi
+[[ "$CURRENT_STATE" == UP ]] || exit 1
+kuma_push "{{ internet_monitor_uptimekuma_push_url }}"

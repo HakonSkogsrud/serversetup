@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 set -Eeuo pipefail
 
 PROJECT_DIR="{{ nextcloud_project_dir }}"
@@ -10,24 +12,6 @@ FINAL_DUMP="${BACKUP_DIR}/nextcloud-${STAMP}.dump"
 TEMP_DUMP="${FINAL_DUMP}.tmp"
 MAINTENANCE_ENABLED=0
 CRON_STOPPED=0
-
-{% if nextcloud_backup_uptimekuma_push_url %}
-push_uptimekuma() {
-  local http_status
-  local curl_exit_code
-
-  if http_status="$(curl --fail --silent --show-error --max-time 10 \
-    --output /dev/null --write-out "%{http_code}" \
-    "{{ nextcloud_backup_uptimekuma_push_url }}")"; then
-    logger -t "${SCRIPT_NAME}" -p user.info \
-      "Uptime Kuma push completed with HTTP status ${http_status}"
-  else
-    curl_exit_code=$?
-    logger -t "${SCRIPT_NAME}" -p user.warning \
-      "Uptime Kuma push failed with curl exit code ${curl_exit_code} and HTTP status ${http_status:-unknown}"
-  fi
-}
-{% endif %}
 
 cleanup() {
   rm -f "${TEMP_DUMP}"
@@ -87,6 +71,4 @@ else
   MAINTENANCE_ENABLED=0
 fi
 
-{% if nextcloud_backup_uptimekuma_push_url %}
-push_uptimekuma
-{% endif %}
+kuma_push "{{ nextcloud_backup_uptimekuma_push_url }}"

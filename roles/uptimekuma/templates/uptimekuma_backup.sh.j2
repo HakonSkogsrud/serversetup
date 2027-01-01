@@ -1,4 +1,6 @@
 #!/bin/bash
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 set -Eeuo pipefail
 umask 077
 
@@ -21,8 +23,8 @@ finish() {
         message="Backup failed"
     fi
     if [[ -n "$push_url" && "${1:-}" != --manual ]]; then
-        if ! curl --fail --silent --max-time 10 --output /dev/null --get \
-            --data-urlencode "status=$status" --data-urlencode "msg=$message" "$push_url"; then
+        if ! kuma_push "$push_url" --get \
+            --data-urlencode "status=$status" --data-urlencode "msg=$message"; then
             echo "Uptime Kuma backup status delivery failed" >&2
             if (( result == 0 )); then result=1; fi
         fi

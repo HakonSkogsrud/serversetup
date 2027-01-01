@@ -30,18 +30,12 @@
     mode: "0644" # Standard config file permissions
     marker: "# {mark} ANSIBLE MANAGED BLOCK FOR SANOID"
     block: |
-      [storage/smb]
+      {% for dataset in sanoid_datasets %}
+      [{{ dataset }}]
           use_template = production
           recursive = yes
 
-      [storage/syncthing]
-          use_template = production
-          recursive = yes
-
-      [storage/nextcloud]
-          use_template = production
-          recursive = yes
-
+      {% endfor %}
       [template_production]
           frequently = 0
           hourly = 0
@@ -51,16 +45,24 @@
           yearly = 1
           autosnap = yes
           autoprune = yes
-          post_snapshot_script = /usr/local/bin/{{ sanoid_push_script_name }}.sh
 
-- name: Enable sanoid timer service (starts on boot)
+- name: Ensure Sanoid service override directory exists
+  ansible.builtin.file:
+    path: /etc/systemd/system/sanoid.service.d
+    state: directory
+    mode: "0755"
+
+- name: Check all daily snapshots after Sanoid completes
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/sanoid.service.d/zz-kuma.conf
+    mode: "0644"
+    content: |
+      [Service]
+      ExecStartPost=/usr/local/bin/{{ sanoid_push_script_name }}.sh
+
+- name: Enable Sanoid timer with the aggregate heartbeat check
   ansible.builtin.systemd:
+    daemon_reload: true
     name: sanoid.timer
     enabled: true
     state: started
-
-- name: Start sanoid timer service immediately
-  ansible.builtin.systemd:
-    name: sanoid.timer
-    state: started
-    enabled: true
