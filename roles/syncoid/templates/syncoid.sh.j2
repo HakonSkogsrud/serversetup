@@ -1,4 +1,6 @@
 #!/bin/bash
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 #
 # Syncoid ZFS backup script: syncs datasets to remote backup server.
 # Logs to systemd journal.
@@ -18,33 +20,8 @@ DATASETS_TO_BACKUP=("smb" "syncthing" "nextcloud")
 ZFS="/usr/sbin/zfs"
 ZPOOL="/usr/sbin/zpool"
 
-# Function to acquire lock
-acquire_lock() {
-    if [ -f "$LOCK_FILE" ]; then
-        local lock_pid=$(cat "$LOCK_FILE")
-        if kill -0 "$lock_pid" 2>/dev/null; then
-            logger -t "$SCRIPT_NAME" -p user.err "Another instance already running (PID: $lock_pid)"
-            exit 1
-        else
-            logger -t "$SCRIPT_NAME" -p user.warning "Found stale lock file, removing"
-            rm -f "$LOCK_FILE"
-        fi
-    fi
-    echo $$ > "$LOCK_FILE"
-    logger -t "$SCRIPT_NAME" -p user.info "Lock acquired (PID: $$)"
-}
-
-# Function to release lock
-release_lock() {
-    [ -f "$LOCK_FILE" ] && rm -f "$LOCK_FILE"
-}
-
-# Trap to ensure lock is released on exit
-trap release_lock EXIT
-
-# Acquire lock at the start
-acquire_lock
-
+exec 9>"$LOCK_FILE" || exit 1
+flock -n 9 || exit 1
 
 # Check if remote host is available
 logger -t "$SCRIPT_NAME" -p user.info "Checking remote host $REMOTE_HOST"
@@ -58,12 +35,15 @@ logger -t "$SCRIPT_NAME" -p user.info "Checking for pools: ${POSSIBLE_POOLS[*]}"
 
 # Either pool can satisfy a run when the drives are rotated.
 completed_pools=()
+export_failed=false
 for current_pool in "${POSSIBLE_POOLS[@]}"; do
     logger -t "$SCRIPT_NAME" -p user.info "Checking pool '$current_pool'"
 
+    export_needed=false
     if ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL list -H $current_pool" &> /dev/null; then
 
         if ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL import -d /dev/disk/by-uuid/ $current_pool" &>/dev/null; then
+            export_needed=true
             logger -t "$SCRIPT_NAME" -p user.info "Successfully imported pool '$current_pool'"
         else
             logger -t "$SCRIPT_NAME" -p user.warning "Failed to import pool '$current_pool', skipping"
@@ -71,16 +51,13 @@ for current_pool in "${POSSIBLE_POOLS[@]}"; do
         fi
     fi
 
-    # Check if pool is online
-    if ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL status $current_pool | grep -q 'state: ONLINE'"; then
-        logger -t "$SCRIPT_NAME" -p user.info "Pool '$current_pool' is ONLINE"
-
-        logger -t "$SCRIPT_NAME" -p user.info "Loading ZFS key for pool '$current_pool'"
-        if ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZFS load-key -r $current_pool" &>/dev/null; then
-            logger -t "$SCRIPT_NAME" -p user.err "Failed to load ZFS key for '$current_pool', skipping"
-            continue
-        fi
-
+    pool_complete=false
+    if ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL status $current_pool | grep -q 'state: ONLINE'"; then
+        logger -t "$SCRIPT_NAME" -p user.warning "Pool '$current_pool' is not ONLINE, skipping"
+    elif ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZFS load-key -r $current_pool" &>/dev/null; then
+        logger -t "$SCRIPT_NAME" -p user.err "Failed to load ZFS key for '$current_pool', skipping"
+    else
+        export_needed=true
         pool_complete=true
         for current_dataset in "${DATASETS_TO_BACKUP[@]}"; do
             logger -t "$SCRIPT_NAME" -p user.info "Backing up dataset '$current_dataset' to '$current_pool'"
@@ -92,23 +69,20 @@ for current_pool in "${POSSIBLE_POOLS[@]}"; do
                 pool_complete=false
             fi
         done
+    fi
 
-        logger -t "$SCRIPT_NAME" -p user.info "Exporting pool '$current_pool'"
-        if ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL export $current_pool" &>/dev/null; then
-            logger -t "$SCRIPT_NAME" -p user.info "Pool '$current_pool' exported successfully"
-        else
-            logger -t "$SCRIPT_NAME" -p user.warning "Failed to export pool '$current_pool'"
-        fi
-
-        if "$pool_complete"; then
-            completed_pools+=("$current_pool")
-            logger -t "$SCRIPT_NAME" -p user.info "All datasets replicated to '$current_pool'"
-        fi
-    else
-        logger -t "$SCRIPT_NAME" -p user.warning "Pool '$current_pool' is not ONLINE, skipping"
+    # Always release pools imported by this run, even if health or key checks failed.
+    if "$export_needed" && ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL export $current_pool" &>/dev/null; then
+        export_failed=true
+        logger -t "$SCRIPT_NAME" -p user.err "Failed to export pool '$current_pool'"
+    elif "$pool_complete"; then
+        completed_pools+=("$current_pool")
     fi
 done
 
+if "$export_failed"; then
+    exit 1
+fi
 if [ -z "${completed_pools[0]}" ]; then
     logger -t "$SCRIPT_NAME" -p user.err "Syncoid backup failed: no pool received all configured datasets"
     exit 1
@@ -116,12 +90,4 @@ fi
 
 logger -t "$SCRIPT_NAME" -p user.info "Syncoid backup completed successfully on: ${completed_pools[*]}"
 
-# Push to UptimeKuma
-HTTP_STATUS=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ syncoid_uptimekuma_push_url }}")
-CURL_EXIT_CODE=$?
-
-if [ $CURL_EXIT_CODE -eq 0 ]; then
-    logger -t "$SCRIPT_NAME" -p user.info "Uptime Kuma push completed with HTTP status $HTTP_STATUS"
-else
-    logger -t "$SCRIPT_NAME" -p user.warning "Uptime Kuma push failed with curl exit code $CURL_EXIT_CODE and HTTP status $HTTP_STATUS"
-fi
+kuma_push "{{ syncoid_uptimekuma_push_url }}"

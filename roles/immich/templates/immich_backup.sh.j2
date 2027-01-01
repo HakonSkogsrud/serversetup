@@ -1,4 +1,6 @@
 #!/bin/bash
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 #
 # Immich backup script: dumps database and syncs data to SMB share.
 # Logs to systemd journal.
@@ -19,15 +21,16 @@ finish_backup() {
     local result=$? url="$PUSH_URL"
     trap - EXIT
     if $restart_needed; then
-        docker compose up -d || result=1
+        docker compose up -d --wait --wait-timeout 180 || result=1
     fi
     if (( result != 0 )); then
         logger -t "$SCRIPT_NAME" -p user.err "Backup failed with exit code $result"
+        [[ -n "$PUSH_URL" ]] || exit "$result"
         url="${PUSH_URL%%\?*}?status=down&msg=Immich+backup+failed&ping="
     else
         logger -t "$SCRIPT_NAME" -p user.info "Backup completed successfully"
     fi
-    if ! curl -fsS --max-time 10 --retry 4 --retry-connrefused --retry-delay 10 -o /dev/null "$url"; then
+    if ! kuma_push "$url" --retry 4 --retry-connrefused --retry-delay 10; then
         logger -t "$SCRIPT_NAME" -p user.err "Uptime Kuma push failed"
         exit 1
     fi
@@ -48,10 +51,7 @@ cd "$PROJECT_DIR" || { logger -t "$SCRIPT_NAME" -p user.err "Failed to change to
 
 # Start services if not running
 logger -t "$SCRIPT_NAME" -p user.info "Ensuring services are running for DB dump"
-docker compose up -d || { logger -t "$SCRIPT_NAME" -p user.err "Failed to start services"; exit 1; }
-
-# Give services time to initialize
-sleep 5
+docker compose up -d --wait --wait-timeout 180 || { logger -t "$SCRIPT_NAME" -p user.err "Failed to start services"; exit 1; }
 
 # Dump database
 logger -t "$SCRIPT_NAME" -p user.info "Dumping database"

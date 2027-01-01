@@ -1,11 +1,36 @@
 #!/bin/bash
 
-SCRIPT_NAME="{{ sanoid_push_script_name }}"
-HTTP_STATUS=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ sanoid_uptimekuma_push_url }}")
-CURL_EXIT_CODE=$?
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 
-if [ $CURL_EXIT_CODE -eq 0 ]; then
-	logger -t "$SCRIPT_NAME" -p user.info "Uptime Kuma push completed with HTTP status $HTTP_STATUS"
-else
-	logger -t "$SCRIPT_NAME" -p user.warning "Uptime Kuma push failed with curl exit code $CURL_EXIT_CODE and HTTP status $HTTP_STATUS"
+set -eo pipefail
+
+# Sanoid schedules daily snapshots at 23:59 UTC. The timer can finish after midnight.
+now=$(date +%s)
+window_start=$(( (now + 60) / 86400 * 86400 - 60 ))
+marker=/run/sanoid-kuma-day
+if [[ -f "$marker" && $(cat "$marker") == "$window_start" ]]; then
+    exit 0
 fi
+roots=(
+{% for dataset in sanoid_datasets %}
+    {{ dataset | quote }}
+{% endfor %}
+)
+{% raw %}(( ${#roots[@]} > 0 )) || exit 1
+{% endraw %}
+datasets=$(zfs list -H -r -t filesystem,volume -o name "${roots[@]}")
+snapshots=$(zfs list -Hp -r -t snapshot -o name,creation "${roots[@]}")
+for root in "${roots[@]}"; do
+    grep -Fxq -- "$root" <<< "$datasets" || { echo "Missing dataset: $root" >&2; exit 1; }
+done
+while IFS= read -r dataset; do
+    if ! awk -F '\t' -v prefix="$dataset@autosnap_" -v start="$window_start" '
+        index($1, prefix) == 1 && $1 ~ /_daily$/ && $2 + 0 >= start { found=1 }
+        END { exit !found }
+    ' <<< "$snapshots"; then
+        echo "Waiting for daily snapshot for $dataset" >&2
+        exit 0
+    fi
+done <<< "$datasets"
+kuma_push "{{ sanoid_uptimekuma_push_url }}"
+printf '%s\n' "$window_start" > "$marker"

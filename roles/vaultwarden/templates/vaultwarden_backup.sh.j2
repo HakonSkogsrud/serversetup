@@ -1,5 +1,7 @@
 #!/bin/bash
-set -e
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
+set -eo pipefail
 
 # Configuration
 SCRIPT_NAME="{{ vaultwarden_backup_script_name }}"
@@ -11,29 +13,28 @@ KEEP_COUNT=30
 # Notify
 logger -t "$SCRIPT_NAME" "Starting vaultwarden backup to $BACKUP_PATH"
 
-# 1. Create backup directory and safely copy Database
-mkdir -p "$BACKUP_PATH"
-sqlite3 "$DATA_DIR/db.sqlite3" ".backup '$BACKUP_PATH/db.sqlite3'"
-
-# 2. Copy essential keys and configuration (required for recovery)
-cp -p "$DATA_DIR/rsa_key.pem" "$BACKUP_PATH/"
-[ -f "$DATA_DIR/config.json" ] && cp -p "$DATA_DIR/config.json" "$BACKUP_PATH/"
-[ -d "$DATA_DIR/attachments" ] && cp -rp "$DATA_DIR/attachments" "$BACKUP_PATH/"
-
-# 3. Cleanup: Sort by date and keep only the 30 most recent backups
-# 'tail -n +31' skips the first 30 (newest) and returns the rest for deletion
+mountpoint -q /mnt/storage/smb
 cd "$BACKUP_ROOT"
-ls -1dt vw_*/ | tail -n +$((KEEP_COUNT + 1)) | xargs rm -rf 2>/dev/null || true
+exec 9>.vaultwarden-backup.lock
+flock -n 9
+test -s "$DATA_DIR/db.sqlite3"
+test -s "$DATA_DIR/rsa_key.pem"
 
-logger -t "$SCRIPT_NAME" "Backup completed. Kept last $KEEP_COUNT backups."
-{% if vaultwarden_backup_uptimekuma_push_url %}
+# The restore role selects the newest vw_* directory. Publish only complete copies.
+pending=$(mktemp -d .vaultwarden-pending.XXXXXXXX)
+trap 'rm -rf -- "$pending"' EXIT
+sqlite3 -readonly "$DATA_DIR/db.sqlite3" ".backup '$pending/db.sqlite3'"
+test -s "$pending/db.sqlite3"
+[[ $(sqlite3 -readonly "$pending/db.sqlite3" 'PRAGMA integrity_check;') == ok ]]
+sqlite3 -readonly "$pending/db.sqlite3" 'SELECT 1 FROM users LIMIT 1;' >/dev/null
+cp -p "$DATA_DIR/rsa_key.pem" "$pending/"
+if [[ -f "$DATA_DIR/config.json" ]]; then cp -p "$DATA_DIR/config.json" "$pending/"; fi
+if [[ -d "$DATA_DIR/attachments" ]]; then cp -rp "$DATA_DIR/attachments" "$pending/"; fi
+mv -T -- "$pending" "$BACKUP_PATH"
 
-HTTP_STATUS=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ vaultwarden_backup_uptimekuma_push_url }}")
-CURL_EXIT_CODE=$?
-
-if [ $CURL_EXIT_CODE -eq 0 ]; then
-    logger -t "$SCRIPT_NAME" -p user.info "Uptime Kuma push completed with HTTP status $HTTP_STATUS"
-else
-    logger -t "$SCRIPT_NAME" -p user.warning "Uptime Kuma push failed with curl exit code $CURL_EXIT_CODE and HTTP status $HTTP_STATUS"
+backups=(vw_????????_??????/)
+{% raw %}if (( ${#backups[@]} > KEEP_COUNT )); then
+    rm -rf -- "${backups[@]:0:${#backups[@]}-KEEP_COUNT}"
 fi
-{% endif %}
+{% endraw %}
+kuma_push "{{ vaultwarden_backup_uptimekuma_push_url }}"

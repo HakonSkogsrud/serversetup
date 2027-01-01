@@ -1,4 +1,6 @@
 #!/bin/bash
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 #
 # AlmaLinux Cloud Template VM Updater
 # Downloads the latest AlmaLinux 10 cloud images (if their checksums
@@ -236,6 +238,10 @@ flock -n 9 || exit 1
 
 logger -t "$SCRIPT_NAME" -p user.info "Starting AlmaLinux Cloud template updates"
 
+{% if not create_template_vm_templates %}
+echo "No VM templates configured" >&2
+exit 1
+{% endif %}
 {% for alma_template in create_template_vm_templates %}
 update_template \
     "{{ alma_template.version }}" \
@@ -248,10 +254,4 @@ update_template \
 
 logger -t "$SCRIPT_NAME" -p user.info "All AlmaLinux Cloud template updates completed successfully"
 
-# Push to UptimeKuma
-HTTP_STATUS=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "{{ create_template_vm_uptimekuma_push_url }}")
-if [[ "$HTTP_STATUS" == 200 ]]; then
-    logger -t "$SCRIPT_NAME" -p user.info "UptimeKuma push successful"
-else
-    logger -t "$SCRIPT_NAME" -p user.warning "UptimeKuma push failed (HTTP $HTTP_STATUS)"
-fi
+kuma_push "{{ create_template_vm_uptimekuma_push_url }}"

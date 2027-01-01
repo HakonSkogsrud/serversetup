@@ -1,4 +1,6 @@
 #!/bin/bash
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 #
 # Probes mount responsiveness and captures a diagnostic snapshot on failure.
 # Logs state transitions to systemd journal.
@@ -44,49 +46,22 @@ write_state() {
 
 probe_path() {
     local probe_unit="${SCRIPT_NAME}-check-$(date +%s)-$$"
-    local deadline=$((SECONDS + CHECK_TIMEOUT))
-    local active_state
-    local exec_status
-
     LAST_PROBE_UNIT="$probe_unit.service"
 
-    if ! systemd-run \
-        --quiet \
-        --unit "$probe_unit" \
-        --collect \
-        --property=Type=exec \
-        --property=StandardOutput=null \
-        --property=StandardError=null \
-        /usr/bin/stat "$PROBE_PATH" >/dev/null 2>&1; then
-        LAST_PROBE_RESULT="launch_failed"
-        return 125
+    # Keep both checks in the bounded unit. --wait preserves the exit
+    # status even after --collect unloads a failed transient unit.
+    local rc
+    if timeout --kill-after=1 "$((CHECK_TIMEOUT + 2))" systemd-run --quiet --wait --collect --unit "$probe_unit" \
+        --property=Type=exec --property="RuntimeMaxSec=${CHECK_TIMEOUT}s" \
+        --property=TimeoutStopSec=1s --property=StandardOutput=null \
+        /bin/bash -c 'mountpoint -q -- "$1" && stat -- "$1"' _ "$PROBE_PATH"; then
+        LAST_PROBE_RESULT="ok"
+        return 0
+    else
+        rc=$?
+        LAST_PROBE_RESULT="probe_failed_$rc"
+        return "$rc"
     fi
-
-    while [ "$SECONDS" -lt "$deadline" ]; do
-        active_state=$(systemctl show "$probe_unit.service" --property=ActiveState --value 2>/dev/null || true)
-
-        case "$active_state" in
-            inactive|failed)
-                exec_status=$(systemctl show "$probe_unit.service" --property=ExecMainStatus --value 2>/dev/null || echo 1)
-                systemctl reset-failed "$probe_unit.service" >/dev/null 2>&1 || true
-
-                if [ "$exec_status" = "0" ]; then
-                    LAST_PROBE_RESULT="ok"
-                    return 0
-                fi
-
-                LAST_PROBE_RESULT="exec_failed"
-                return 1
-                ;;
-        esac
-
-        sleep 1
-    done
-
-    systemctl kill --signal=KILL "$probe_unit.service" >/dev/null 2>&1 || true
-    systemctl stop --no-block "$probe_unit.service" >/dev/null 2>&1 || true
-    LAST_PROBE_RESULT="timeout"
-    return 124
 }
 
 run_capture() {
@@ -156,30 +131,28 @@ capture_diagnostics() {
 if [ "$PREVIOUS_STATE" = "FAIL" ] \
     && [ "$SKIP_RECHECK_AFTER_FAILURE_ON_SAME_BOOT" = "true" ] \
     && [ "$PREVIOUS_BOOT_ID" = "$CURRENT_BOOT_ID" ]; then
-    exit 0
+    exit 1
 fi
 
 if probe_path; then
-    write_state "OK"
+    write_state "OK" || exit 1
 
     if [ "$PREVIOUS_STATE" = "FAIL" ]; then
         log_info "MOUNT_PROBE_RECOVERY - Mount responded again: $PROBE_PATH"
     fi
 
-{% if mount_probe_uptimekuma_push_url %}
-    curl -s -m 10 -o /dev/null "{{ mount_probe_uptimekuma_push_url }}" || true
-{% endif %}
-
+    kuma_push "{{ mount_probe_uptimekuma_push_url }}" || exit 1
     exit 0
 fi
 
 write_state "FAIL"
 
 if [ "$PREVIOUS_STATE" = "FAIL" ]; then
-    exit 0
+    exit 1
 fi
 
 DUMP_FILE="$DUMP_DIR/$(date +%Y%m%d_%H%M%S)-$(basename "$PROBE_PATH").log"
-log_err "MOUNT_PROBE_TIMEOUT - probe_result=$LAST_PROBE_RESULT probe_unit=$LAST_PROBE_UNIT path=$PROBE_PATH"
+log_err "MOUNT_PROBE_FAILED - probe_result=$LAST_PROBE_RESULT probe_unit=$LAST_PROBE_UNIT path=$PROBE_PATH"
 capture_diagnostics "$DUMP_FILE"
 log_err "MOUNT_PROBE_DUMP - Diagnostic snapshot written to $DUMP_FILE"
+exit 1

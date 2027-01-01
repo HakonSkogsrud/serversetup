@@ -1,4 +1,6 @@
 #!/bin/bash
+
+{{ lookup('ansible.builtin.file', role_path ~ '/../uptimekuma/files/push.sh') }}
 #
 # Checks SMART health of configured drives and pushes to Uptime Kuma on success.
 # Logs failures to systemd journal.
@@ -39,20 +41,6 @@ log_debug() {
     logger -t "$SCRIPT_NAME" -p user.info "$1"
 }
 
-push_uptimekuma() {
-    local http_status
-    local curl_exit_code
-
-    http_status=$(curl -s -m 10 -o /dev/null -w "%{http_code}" "$PUSH_URL")
-    curl_exit_code=$?
-
-    if [ "$curl_exit_code" -eq 0 ]; then
-        log_info "DISK_HEALTH_PUSH_OK - HTTP status $http_status"
-    else
-        log_err "DISK_HEALTH_PUSH_FAILED - curl exit code $curl_exit_code HTTP status $http_status"
-    fi
-}
-
 record_failure() {
     local drive="$1"
     local reason="$2"
@@ -63,7 +51,6 @@ record_failure() {
 
 check_drive() {
     local drive="$1"
-    local drive_type
 
     # Check if drive exists
     if [ ! -b "$drive" ]; then
@@ -74,140 +61,56 @@ check_drive() {
     # Get SMART overall health
     local health_output
     local health_line
-    health_output=$(smartctl -H "$drive" 2>&1)
+    if ! health_output=$(smartctl -H "$drive" 2>&1); then
+        record_failure "$drive" "SMART health command failed"
+        return
+    fi
     health_line=$(echo "$health_output" | grep -Ei "SMART overall-health|SMART Health Status|PASSED|OK" | head -1)
     log_debug "DISK_HEALTH_RAW - drive=$drive health_line=${health_line:-unavailable}"
 
-    if ! echo "$health_output" | grep -qi "PASSED\|OK"; then
+    if ! echo "$health_output" | grep -Eqi 'SMART (overall-health.*result|Health Status):[[:space:]]*(PASSED|OK)([[:space:]]|$)'; then
         record_failure "$drive" "SMART overall health check failed"
         return
     fi
 
     # Detect drive type
     local info_output
-    info_output=$(smartctl -i "$drive" 2>&1)
+    if ! info_output=$(smartctl -i "$drive" 2>&1); then
+        record_failure "$drive" "SMART device information unavailable"
+        return
+    fi
 
-    if echo "$drive" | grep -q "nvme"; then
-        drive_type="nvme"
-        log_debug "DISK_HEALTH_TYPE - drive=$drive type=$drive_type"
-        check_nvme "$drive"
-    elif echo "$info_output" | grep -qi "Rotation Rate.*Solid State\|SSD"; then
-        drive_type="sata_ssd"
-        log_debug "DISK_HEALTH_TYPE - drive=$drive type=$drive_type"
-        check_sata_ssd "$drive"
+    local smart_output
+    if ! smart_output=$(smartctl -A "$drive" 2>&1); then
+        record_failure "$drive" "SMART attributes unavailable"
+        return
+    fi
+
+    local temp used spare reallocated pending
+    if [[ "$drive" == *nvme* ]]; then
+        used=$(awk '/Percentage Used:/ {sub(/%$/, "", $NF); print $NF; exit}' <<< "$smart_output")
+        spare=$(awk '/Available Spare:/ {sub(/%$/, "", $NF); print $NF; exit}' <<< "$smart_output")
+        temp=$(awk '/^Temperature:/ {print $2; exit}' <<< "$smart_output")
+        check_metric "$drive" "percentage used" "$used" 0 "$NVME_PCT_USED_MAX"
+        check_metric "$drive" "available spare" "$spare" "$NVME_SPARE_MIN" 100
     else
-        drive_type="sata_hdd"
-        log_debug "DISK_HEALTH_TYPE - drive=$drive type=$drive_type"
-        check_sata_hdd "$drive"
+        reallocated=$(awk '/Reallocated_Sector_Ct|Reallocated_Event_Count/ {print $10; exit}' <<< "$smart_output")
+        temp=$(awk '/Temperature_Celsius|Airflow_Temperature/ {print $10; exit}' <<< "$smart_output")
+        check_metric "$drive" "reallocated sectors" "$reallocated" 0 "$REALLOCATED_MAX"
+        if ! grep -qi 'Rotation Rate.*Solid State\|SSD' <<< "$info_output"; then
+            pending=$(awk '/Current_Pending_Sector/ {print $10; exit}' <<< "$smart_output")
+            check_metric "$drive" "pending sectors" "$pending" 0 "$PENDING_MAX"
+        fi
     fi
+    check_metric "$drive" "temperature" "$temp" 0 "$TEMP_MAX"
 }
 
-check_nvme() {
-    local drive="$1"
-    local smart_output
-    local pct_line
-    local spare_line
-    local temp_line
-    smart_output=$(smartctl -A "$drive" 2>&1)
-
-    # Percentage Used
-    local pct_used
-    pct_line=$(echo "$smart_output" | grep -i "Percentage Used" | head -1)
-    pct_used=$(echo "$pct_line" | awk '{print $NF}' | tr -d '%')
-
-    # Available Spare
-    local spare
-    spare_line=$(echo "$smart_output" | grep -i "Available Spare:" | grep -v "Threshold" | head -1)
-    spare=$(echo "$spare_line" | awk '{print $NF}' | tr -d '%')
-
-    # Temperature
-    local temp
-    temp_line=$(echo "$smart_output" | grep -i "^Temperature:" | head -1)
-    temp=$(echo "$temp_line" | awk '{print $2}')
-
-    log_debug "DISK_HEALTH_RAW - drive=$drive pct_line=${pct_line:-unavailable} parsed_pct_used=${pct_used:-unavailable}"
-    log_debug "DISK_HEALTH_RAW - drive=$drive spare_line=${spare_line:-unavailable} parsed_spare=${spare:-unavailable}"
-    log_debug "DISK_HEALTH_RAW - drive=$drive temp_line=${temp_line:-unavailable} parsed_temp=${temp:-unavailable}"
-
-    if [ -n "$pct_used" ] && [ "$pct_used" -gt "$NVME_PCT_USED_MAX" ]; then
-        record_failure "$drive" "NVMe percentage used ${pct_used}% exceeds threshold ${NVME_PCT_USED_MAX}%"
-    fi
-
-    if [ -n "$spare" ] && [ "$spare" -lt "$NVME_SPARE_MIN" ]; then
-        record_failure "$drive" "NVMe available spare ${spare}% below threshold ${NVME_SPARE_MIN}%"
-    fi
-
-    if [ -n "$temp" ] && [ "$temp" -gt "$TEMP_MAX" ]; then
-        record_failure "$drive" "temperature ${temp}°C exceeds threshold ${TEMP_MAX}°C"
-    fi
-}
-
-check_sata_ssd() {
-    local drive="$1"
-    local smart_output
-    local reallocated_line
-    local temp_line
-    smart_output=$(smartctl -A "$drive" 2>&1)
-
-    # Reallocated Sector Count
-    local reallocated
-    reallocated_line=$(echo "$smart_output" | grep -i "Reallocated_Sector_Ct\|Reallocated_Event_Count" | head -1)
-    reallocated=$(echo "$reallocated_line" | awk '{print $NF}')
-
-    # Temperature
-    local temp
-    temp_line=$(echo "$smart_output" | grep -i "Temperature_Celsius\|Airflow_Temperature" | head -1)
-    temp=$(echo "$temp_line" | awk '{print $10}')
-
-    log_debug "DISK_HEALTH_RAW - drive=$drive reallocated_line=${reallocated_line:-unavailable} parsed_reallocated=${reallocated:-unavailable}"
-    log_debug "DISK_HEALTH_RAW - drive=$drive temp_line=${temp_line:-unavailable} parsed_temp=${temp:-unavailable}"
-
-    if [ -n "$reallocated" ] && [ "$reallocated" -gt "$REALLOCATED_MAX" ]; then
-        record_failure "$drive" "reallocated sectors ${reallocated} exceeds threshold ${REALLOCATED_MAX}"
-    fi
-
-    if [ -n "$temp" ] && [ "$temp" -gt "$TEMP_MAX" ]; then
-        record_failure "$drive" "temperature ${temp}°C exceeds threshold ${TEMP_MAX}°C"
-    fi
-}
-
-check_sata_hdd() {
-    local drive="$1"
-    local smart_output
-    local reallocated_line
-    local pending_line
-    local temp_line
-    smart_output=$(smartctl -A "$drive" 2>&1)
-
-    # Reallocated Sector Count
-    local reallocated
-    reallocated_line=$(echo "$smart_output" | grep -i "Reallocated_Sector_Ct" | head -1)
-    reallocated=$(echo "$reallocated_line" | awk '{print $NF}')
-
-    # Current Pending Sector
-    local pending
-    pending_line=$(echo "$smart_output" | grep -i "Current_Pending_Sector" | head -1)
-    pending=$(echo "$pending_line" | awk '{print $NF}')
-
-    # Temperature
-    local temp
-    temp_line=$(echo "$smart_output" | grep -i "Temperature_Celsius\|Airflow_Temperature" | head -1)
-    temp=$(echo "$temp_line" | awk '{print $10}')
-
-    log_debug "DISK_HEALTH_RAW - drive=$drive reallocated_line=${reallocated_line:-unavailable} parsed_reallocated=${reallocated:-unavailable}"
-    log_debug "DISK_HEALTH_RAW - drive=$drive pending_line=${pending_line:-unavailable} parsed_pending=${pending:-unavailable}"
-    log_debug "DISK_HEALTH_RAW - drive=$drive temp_line=${temp_line:-unavailable} parsed_temp=${temp:-unavailable}"
-
-    if [ -n "$reallocated" ] && [ "$reallocated" -gt "$REALLOCATED_MAX" ]; then
-        record_failure "$drive" "reallocated sectors ${reallocated} exceeds threshold ${REALLOCATED_MAX}"
-    fi
-
-    if [ -n "$pending" ] && [ "$pending" -gt "$PENDING_MAX" ]; then
-        record_failure "$drive" "pending sectors ${pending} exceeds threshold ${PENDING_MAX}"
-    fi
-
-    if [ -n "$temp" ] && [ "$temp" -gt "$TEMP_MAX" ]; then
-        record_failure "$drive" "temperature ${temp}°C exceeds threshold ${TEMP_MAX}°C"
+check_metric() {
+    local drive=$1 name=$2 value=$3 min=$4 max=$5
+    if ! [[ "$value" =~ ^[0-9]+$ ]]; then
+        record_failure "$drive" "missing or invalid $name"
+    elif [ "$value" -lt "$min" ] || [ "$value" -gt "$max" ]; then
+        record_failure "$drive" "$name $value outside $min-$max"
     fi
 }
 
@@ -226,9 +129,8 @@ done
 if [ "$FAILED" -eq 0 ]; then
     log_info "DISK_HEALTH_OK - all ${DRIVE_COUNT} drive(s) healthy"
 
-    if [ -n "$PUSH_URL" ]; then
-        push_uptimekuma
-    fi
+    kuma_push "$PUSH_URL"
 else
     log_err "DISK_HEALTH_DEGRADED - failures: ${FAIL_MESSAGES}"
+    exit 1
 fi
