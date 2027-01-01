@@ -58,7 +58,8 @@
     mode: "0644"
     content: |
       [Service]
-      ExecStartPost=/usr/local/bin/{{ sanoid_push_script_name }}.sh
+      # A monitoring failure must not fail the snapshot service.
+      ExecStartPost=-/usr/local/bin/{{ sanoid_push_script_name }}.sh
 
 - name: Enable Sanoid timer with the aggregate heartbeat check
   ansible.builtin.systemd:

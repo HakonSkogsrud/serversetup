@@ -4,10 +4,11 @@
 
 set -eo pipefail
 
-# Sanoid runs in UTC. Check after the whole run, once per daily snapshot set.
-day=$(date -u +%F)
+# Sanoid schedules daily snapshots at 23:59 UTC. The timer can finish after midnight.
+now=$(date +%s)
+window_start=$(( (now + 60) / 86400 * 86400 - 60 ))
 marker=/run/sanoid-kuma-day
-if [[ -f "$marker" && $(cat "$marker") == "$day" ]]; then
+if [[ -f "$marker" && $(cat "$marker") == "$window_start" ]]; then
     exit 0
 fi
 roots=(
@@ -18,18 +19,18 @@ roots=(
 {% raw %}(( ${#roots[@]} > 0 )) || exit 1
 {% endraw %}
 datasets=$(zfs list -H -r -t filesystem,volume -o name "${roots[@]}")
-snapshots=$(zfs list -H -r -t snapshot -o name "${roots[@]}")
+snapshots=$(zfs list -Hp -r -t snapshot -o name,creation "${roots[@]}")
 for root in "${roots[@]}"; do
     grep -Fxq -- "$root" <<< "$datasets" || { echo "Missing dataset: $root" >&2; exit 1; }
 done
 while IFS= read -r dataset; do
-    if ! awk -F@ -v ds="$dataset" -v prefix="autosnap_${day}_" '
-        $1 == ds && index($2, prefix) == 1 && $2 ~ /_daily$/ { found=1 }
+    if ! awk -F '\t' -v prefix="$dataset@autosnap_" -v start="$window_start" '
+        index($1, prefix) == 1 && $1 ~ /_daily$/ && $2 + 0 >= start { found=1 }
         END { exit !found }
     ' <<< "$snapshots"; then
-        echo "Missing daily snapshot for $dataset on $day" >&2
-        exit 1
+        echo "Waiting for daily snapshot for $dataset" >&2
+        exit 0
     fi
 done <<< "$datasets"
 kuma_push "{{ sanoid_uptimekuma_push_url }}"
-printf '%s\n' "$day" > "$marker"
+printf '%s\n' "$window_start" > "$marker"

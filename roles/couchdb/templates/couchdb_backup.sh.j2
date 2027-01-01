@@ -33,11 +33,12 @@ fi
 database=$(find "$STORAGE_PATH" -type f -name '*.couch' -size +0c -print -quit)
 [[ -n "$database" ]] || { echo "No nonempty CouchDB database found" >&2; exit 1; }
 pending=$(mktemp .couchdb-pending.XXXXXXXX)
-trap 'rm -f -- "$pending"' EXIT
+trap 'rm -f -- "$pending" "$pending.copy"' EXIT
 tar -czf "$pending" -C "{{ couchdb_storage_path }}" data
 tar -tzf "$pending" --wildcards 'data/*.couch' >/dev/null
 stamp=$(date +%Y%m%d_%H%M%S)
-cp -- "$pending" "couchdb-backup-$stamp.tar.gz"
+cp -- "$pending" "$pending.copy"
+mv -fT -- "$pending.copy" "couchdb-backup-$stamp.tar.gz"
 mv -fT -- "$pending" couchdb-backup.tar.gz
 
 # Sort timestamped filenames and keep the seven most recent archives.

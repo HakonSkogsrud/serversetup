@@ -71,4 +71,5 @@ else
   MAINTENANCE_ENABLED=0
 fi
 
-kuma_push "{{ nextcloud_backup_uptimekuma_push_url }}"
+# Once stopped for VM recreation, a failed notification must not strand the stack.
+kuma_push "{{ nextcloud_backup_uptimekuma_push_url }}" || [[ "${NEXTCLOUD_LEAVE_STOPPED:-0}" == "1" ]]

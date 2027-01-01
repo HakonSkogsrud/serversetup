@@ -39,9 +39,11 @@ export_failed=false
 for current_pool in "${POSSIBLE_POOLS[@]}"; do
     logger -t "$SCRIPT_NAME" -p user.info "Checking pool '$current_pool'"
 
+    export_needed=false
     if ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL list -H $current_pool" &> /dev/null; then
 
         if ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL import -d /dev/disk/by-uuid/ $current_pool" &>/dev/null; then
+            export_needed=true
             logger -t "$SCRIPT_NAME" -p user.info "Successfully imported pool '$current_pool'"
         else
             logger -t "$SCRIPT_NAME" -p user.warning "Failed to import pool '$current_pool', skipping"
@@ -49,16 +51,13 @@ for current_pool in "${POSSIBLE_POOLS[@]}"; do
         fi
     fi
 
-    # Check if pool is online
-    if ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL status $current_pool | grep -q 'state: ONLINE'"; then
-        logger -t "$SCRIPT_NAME" -p user.info "Pool '$current_pool' is ONLINE"
-
-        logger -t "$SCRIPT_NAME" -p user.info "Loading ZFS key for pool '$current_pool'"
-        if ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZFS load-key -r $current_pool" &>/dev/null; then
-            logger -t "$SCRIPT_NAME" -p user.err "Failed to load ZFS key for '$current_pool', skipping"
-            continue
-        fi
-
+    pool_complete=false
+    if ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL status $current_pool | grep -q 'state: ONLINE'"; then
+        logger -t "$SCRIPT_NAME" -p user.warning "Pool '$current_pool' is not ONLINE, skipping"
+    elif ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZFS load-key -r $current_pool" &>/dev/null; then
+        logger -t "$SCRIPT_NAME" -p user.err "Failed to load ZFS key for '$current_pool', skipping"
+    else
+        export_needed=true
         pool_complete=true
         for current_dataset in "${DATASETS_TO_BACKUP[@]}"; do
             logger -t "$SCRIPT_NAME" -p user.info "Backing up dataset '$current_dataset' to '$current_pool'"
@@ -70,22 +69,14 @@ for current_pool in "${POSSIBLE_POOLS[@]}"; do
                 pool_complete=false
             fi
         done
+    fi
 
-        logger -t "$SCRIPT_NAME" -p user.info "Exporting pool '$current_pool'"
-        if ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL export $current_pool" &>/dev/null; then
-            logger -t "$SCRIPT_NAME" -p user.info "Pool '$current_pool' exported successfully"
-        else
-            export_failed=true
-            pool_complete=false
-            logger -t "$SCRIPT_NAME" -p user.err "Failed to export pool '$current_pool'"
-        fi
-
-        if "$pool_complete"; then
-            completed_pools+=("$current_pool")
-            logger -t "$SCRIPT_NAME" -p user.info "All datasets replicated to '$current_pool'"
-        fi
-    else
-        logger -t "$SCRIPT_NAME" -p user.warning "Pool '$current_pool' is not ONLINE, skipping"
+    # Always release pools imported by this run, even if health or key checks failed.
+    if "$export_needed" && ! ssh "$REMOTE_USER@$REMOTE_HOST" "$ZPOOL export $current_pool" &>/dev/null; then
+        export_failed=true
+        logger -t "$SCRIPT_NAME" -p user.err "Failed to export pool '$current_pool'"
+    elif "$pool_complete"; then
+        completed_pools+=("$current_pool")
     fi
 done
 
