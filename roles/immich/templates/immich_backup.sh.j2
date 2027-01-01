@@ -30,7 +30,7 @@ finish_backup() {
     else
         logger -t "$SCRIPT_NAME" -p user.info "Backup completed successfully"
     fi
-    if ! kuma_push "$url" --fail --retry 4 --retry-connrefused --retry-delay 10; then
+    if ! kuma_push "$url" --retry 4 --retry-connrefused --retry-delay 10; then
         logger -t "$SCRIPT_NAME" -p user.err "Uptime Kuma push failed"
         exit 1
     fi

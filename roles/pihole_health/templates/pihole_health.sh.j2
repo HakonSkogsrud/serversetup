@@ -20,39 +20,18 @@ PIHOLE_BACKUP_PUSH_URL="{{ pihole_health_secondary_uptimekuma_push_url }}"
 PUBLIC_DOMAIN="google.com"
 BLOCKED_DOMAIN="flurry.com"
 
-# Push result to UptimeKuma (only on success; missing push triggers down state via timeout)
-# Check a single Pi-hole instance
 check_pihole() {
-    local pihole_ip=$1
-    local pihole_name=$2
-    local push_url=$3
-    local status_message=""
-    local overall_status="HEALTHY"
-
-    # Check 1: Public domain resolution
-    local public_ip blocked_ip
-    if ! public_ip=$(dig @"$pihole_ip" +short "$PUBLIC_DOMAIN" A) ||
+    local ip=$1 name=$2 url=$3 public_ip blocked_ip
+    if ! public_ip=$(dig @"$ip" +short "$PUBLIC_DOMAIN" A) ||
         ! grep -Ex '([0-9]{1,3}\.){3}[0-9]{1,3}' <<< "$public_ip" | grep -vx '0.0.0.0' >/dev/null; then
-        status_message+="Public DNS FAILED. "
-        overall_status="UNHEALTHY"
-        logger -t "$SCRIPT_NAME" -p user.err "PIHOLE_DNS_FAILED - $pihole_name ($pihole_ip) cannot resolve public domains"
-    fi
-
-    # Check 2: Ad blocking
-    if ! blocked_ip=$(dig @"$pihole_ip" +short "$BLOCKED_DOMAIN" A) ||
-        [[ "$blocked_ip" != "0.0.0.0" ]]; then
-        status_message+="Ad blocking FAILED. "
-        overall_status="UNHEALTHY"
-        logger -t "$SCRIPT_NAME" -p user.err "PIHOLE_BLOCKING_FAILED - $pihole_name ($pihole_ip) is not blocking ads properly"
-    fi
-
-    if [ "$overall_status" != "HEALTHY" ]; then
-        logger -t "$SCRIPT_NAME" -p user.err "PIHOLE_UNHEALTHY - $pihole_name ($pihole_ip) health check failed: $status_message"
+        logger -t "$SCRIPT_NAME" -p user.err "PIHOLE_DNS_FAILED - $name ($ip) cannot resolve public domains"
         return 1
-    else
-        logger -t "$SCRIPT_NAME" -p user.info "PIHOLE_HEALTHY - $pihole_name ($pihole_ip) is functioning correctly"
-        kuma_push "$push_url"
     fi
+    if ! blocked_ip=$(dig @"$ip" +short "$BLOCKED_DOMAIN" A) || [[ "$blocked_ip" != "0.0.0.0" ]]; then
+        logger -t "$SCRIPT_NAME" -p user.err "PIHOLE_BLOCKING_FAILED - $name ($ip) is not blocking ads"
+        return 1
+    fi
+    kuma_push "$url"
 }
 
 # Check both Pi-hole instances

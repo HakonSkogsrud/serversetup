@@ -1,23 +1,13 @@
-# Embedded in each monitored script at Ansible render time.
+# Embedded in monitored scripts by Ansible. Empty URLs disable monitoring.
 kuma_push() {
-    local url=$1 response status rc
+    local url=$1 response status
     shift
     [[ -n "$url" ]] || return 0
-    if response=$(curl --silent --show-error --max-time 10 --write-out $'\n%{http_code}' "$@" "$url"); then
-        status=${response##*$'\n'}
-        if [[ "$status" == 200 ]] && python3 -c '
-import json, sys
-try:
-    sys.exit(json.load(sys.stdin).get("ok") is not True)
-except (ValueError, AttributeError):
-    sys.exit(1)
-' <<< "${response%$'\n'*}"; then
-            return 0
-        fi
-        echo "Uptime Kuma rejected heartbeat (HTTP $status or invalid response)" >&2
-    else
-        rc=$?
-        echo "Uptime Kuma heartbeat failed (curl exit $rc)" >&2
+    response=$(curl -fsS --max-time 10 --write-out $'\n%{http_code}' "$@" "$url") || return 1
+    status=${response##*$'\n'}
+    if [[ $status != 200 ]] ||
+        ! python3 -c 'import json, sys; sys.exit(json.load(sys.stdin).get("ok") is not True)' <<< "${response%$'\n'*}"; then
+        echo "Uptime Kuma rejected heartbeat (HTTP $status)" >&2
+        return 1
     fi
-    return 1
 }

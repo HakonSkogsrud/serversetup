@@ -26,9 +26,7 @@ flock -n 9
 # Check if CouchDB is running
 if ! docker ps --format '{% raw %}{{.Names}}{% endraw %}' | grep "^${COUCHDB_CONTAINER}$" >/dev/null; then
     logger -t "$SCRIPT_NAME" -p user.warning "CouchDB container not running, attempting to start"
-    cd "$PROJECT_DIR" || { logger -t "$SCRIPT_NAME" -p user.err "Failed to change to project directory: $PROJECT_DIR"; exit 1; }
-    docker compose up -d --wait --wait-timeout 180 || { logger -t "$SCRIPT_NAME" -p user.err "Failed to start CouchDB"; exit 1; }
-    cd "$BACKUP_DEST_DIR"
+    docker compose --project-directory "$PROJECT_DIR" up -d --wait --wait-timeout 180
 fi
 
 # Refuse to replace the last good archive with an empty data directory.
